@@ -5,8 +5,8 @@
   "type": "module",
   "description": "销售客户拜访看板（含多端同步）",
   "scripts": {
-    "start": "node local-server.js",
-    "dev": "node local-server.js",
+    "start": "node scripts/local-server.js",
+    "dev": "node scripts/local-server.js",
     "build": "node scripts/migrate.mjs"
   },
   "engines": { "node": ">=20" },

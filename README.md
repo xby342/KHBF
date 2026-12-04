@@ -4,7 +4,7 @@
 
 ```bash
 npm install
-npm start                 # 本地入口 local-server.js，默认 http://localhost:8787
+npm start                 # 本地入口 scripts/local-server.js，静态页面在 public/，默认 http://localhost:8787
 PORT=3000 DATA_DIR=/var/lib/visit-data npm start
 ```
 

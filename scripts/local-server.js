@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const PORT = +process.env.PORT || 8787;
 const HOST = process.env.HOST || '0.0.0.0';
 const MAX_BODY = 6 * 1024 * 1024;
@@ -16,7 +16,7 @@ const STATIC = {
   'icon.svg': 'image/svg+xml'
 };
 
-const { POST } = await import('./api/sync.js');
+const { POST } = await import('../api/sync.js');
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
