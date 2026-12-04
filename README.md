@@ -8,7 +8,25 @@ npm start                 # 本地入口 scripts/local-server.js，静态页面�
 PORT=3000 DATA_DIR=/var/lib/visit-data npm start
 ```
 
+本地服务默认只监听 127.0.0.1；需要局域网访问时设置 `HOST=0.0.0.0`，但此时是明文 HTTP，登录密码会在网络上明文传输，建议只在可信网络使用或放在 HTTPS 反向代理之后。
+
 需要 Node 20+。未设置 `DATABASE_URL` 时，同步数据保存在本地 PGlite（`DATA_DIR/pglite`）；设置后使用 Postgres（迁移见 `migrations/`，构建时由 `scripts/migrate.mjs` 执行）。同一局域网内手机访问 `http://电脑IP:8787` 即可。
+
+## 账号密码登录
+
+页面和所有 `/api/*` 接口都需要先登录；未登录访问页面会跳转到登录页，访问接口返回 401。账号、密码哈希和会话密钥只从环境变量（线上为平台 Secrets）读取，仓库里没有任何默认账号或密码；三个变量缺一不可，缺失时登录接口返回 503（拒绝登录）。
+
+| 变量名 | 说明 |
+| --- | --- |
+| `APP_USERNAME` | 登录账号 |
+| `APP_PASSWORD_HASH` | 密码的 scrypt 哈希，用 `node scripts/hash-password.mjs` 生成（交互输入密码，不回显，至少 10 位） |
+| `SESSION_SECRET` | 至少 32 位随机字符串，用于签名会话，可用 `node scripts/hash-password.mjs --session-secret` 生成 |
+| `SESSION_TTL_HOURS` | 可选，会话有效小时数，默认 12，最大 720 |
+
+- 会话是签名 Cookie（HttpOnly、SameSite=Strict，HTTPS 下带 Secure），到期后需重新登录；页面右上角「退出登录」会清除 Cookie 和本机离线缓存。修改 `APP_PASSWORD_HASH` 会让所有已登录会话失效。
+- 同一 IP 连续输错 10 次密码会被锁定 15 分钟。
+- 本地开发：参考 `.env.example`（只有变量名和格式说明，不含真实值）。例如：`set -a; . ./.env.local; set +a; npm start`，其中 `.env.local` 已被 `.gitignore` 忽略。
+- 页面源码在 `app/`，由 `scripts/build-assets.mjs` 打包进 `lib/assets.generated.js`，并经 `/api/page` 在登录后才返回；修改 `app/` 后需运行 `npm run build`（或 `node scripts/build-assets.mjs`）并提交生成文件。`public/` 下只有登录页、图标、manifest 和 service worker。
 
 ## 多端联网同步
 

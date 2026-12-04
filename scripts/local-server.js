@@ -5,21 +5,26 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const PORT = +process.env.PORT || 8787;
-const HOST = process.env.HOST || '0.0.0.0';
+const HOST = process.env.HOST || '127.0.0.1';
 const MAX_BODY = 2 * 1024 * 1024;
 const SECURITY_HEADERS = Object.fromEntries(
   JSON.parse(fs.readFileSync(path.resolve(ROOT, '..', 'vercel.json'), 'utf8')).headers[0].headers.map(h => [h.key, h.value])
 );
 const STATIC = {
   'index.html': 'text/html; charset=utf-8',
-  'style.css': 'text/css; charset=utf-8',
-  'app.js': 'text/javascript; charset=utf-8',
+  'login.js': 'text/javascript; charset=utf-8',
   'sw.js': 'text/javascript; charset=utf-8',
   'manifest.webmanifest': 'application/manifest+json',
   'icon.svg': 'image/svg+xml'
 };
 
-const { POST } = await import('../api/sync.js');
+const ROUTES = {
+  '/api/sync': await import('../api/sync.js'),
+  '/api/login': await import('../api/login.js'),
+  '/api/logout': await import('../api/logout.js'),
+  '/api/me': await import('../api/me.js'),
+  '/api/page': await import('../api/page.js')
+};
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
@@ -37,13 +42,20 @@ function readBody(req) {
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
-    if (url.pathname === '/api/sync') {
-      if (req.method !== 'POST') { res.writeHead(405); return res.end('Method Not Allowed'); }
-      const body = await readBody(req);
+    if (Object.hasOwn(ROUTES, url.pathname)) {
+      const handler = ROUTES[url.pathname][req.method === 'HEAD' ? 'GET' : req.method];
+      if (!handler) { res.writeHead(405); return res.end('Method Not Allowed'); }
+      const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
+      const body = hasBody ? await readBody(req) : undefined;
       const headers = { ...req.headers, 'x-real-ip': req.socket.remoteAddress || 'unknown' };
-      const r = await POST(new Request(url, { method: 'POST', headers, body }));
-      res.writeHead(r.status, Object.fromEntries(r.headers));
-      return res.end(Buffer.from(await r.arrayBuffer()));
+      delete headers['x-forwarded-for'];
+      const r = await handler(new Request(url, { method: req.method === 'HEAD' ? 'GET' : req.method, headers, body }));
+      const out = {};
+      for (const [k, v] of r.headers) if (k !== 'set-cookie') out[k] = v;
+      const cookies = r.headers.getSetCookie();
+      if (cookies.length) out['set-cookie'] = cookies;
+      res.writeHead(r.status, { ...SECURITY_HEADERS, ...out });
+      return res.end(req.method === 'HEAD' ? undefined : Buffer.from(await r.arrayBuffer()));
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end('Method Not Allowed'); }
     const name = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);

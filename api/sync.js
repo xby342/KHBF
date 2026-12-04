@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { withTx } from '../lib/db.js';
 import { sanitize } from '../lib/common.js';
+import { requireSession } from '../lib/auth.js';
 
 const MAX_BODY = 2 * 1024 * 1024;
 const MAX_INCOMING = 5000;
@@ -25,6 +26,8 @@ const clientIp = request =>
   (request.headers.get('x-real-ip') || request.headers.get('x-forwarded-for')?.split(',')[0] || 'unknown').trim().slice(0, 64);
 
 export async function POST(request) {
+  const denied = requireSession(request);
+  if (denied) return denied;
   const id = request.headers.get('x-space') || '';
   const key = request.headers.get('x-key') || '';
   const ip = clientIp(request);

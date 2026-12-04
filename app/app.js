@@ -741,6 +741,7 @@ async function syncNow() {
       body: JSON.stringify({ records: push, since: syncCfg.since || 0 })
     });
     const data = await res.json().catch(() => ({}));
+    if (res.status === 401 && data.code === 'login') { location.replace('/'); return; }
     if (res.status === 401) { setSync('auth', data.error || '密钥不正确'); return; }
     if (!res.ok) { setSync('error', data.error || `服务器返回 ${res.status}`); return; }
     const changed = applyRemote(data.records || []);
@@ -837,10 +838,18 @@ function initSync(joined) {
     e.preventDefault();
     refreshSyncDialog();
   });
+  $('#btnLogout').addEventListener('click', async () => {
+    await fetch('/api/logout', { method: 'POST' }).catch(() => {});
+    if (window.caches) await caches.keys().then(keys => Promise.all(keys.map(k => caches.delete(k)))).catch(() => {});
+    location.replace('/');
+  });
+  const checkSession = () => fetch('/api/me', { cache: 'no-store' }).then(r => { if (r.status === 401) location.replace('/'); }).catch(() => {});
+  setInterval(() => { if (!document.hidden) checkSession(); }, 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkSession(); });
   window.addEventListener('online', () => syncNow());
   window.addEventListener('offline', () => syncCfg && setSync('offline', '当前离线，联网后将自动同步'));
   document.addEventListener('visibilitychange', () => { if (!document.hidden) syncNow(); });
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('/sw.js').catch(() => {});
   if (joined && confirmJoin(joined)) { enableSync(joined).then(() => toast('已通过配对链接开启同步')); }
   else if (syncCfg) { setSync('syncing'); startPolling(); syncNow(); }
   else setSync('off');
