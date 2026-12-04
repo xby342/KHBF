@@ -1,0 +1,50 @@
+import writeXlsxFile from "write-excel-file/node";
+import { applyFilters, filtersFromParams } from "../../../lib/filters";
+import { EXPORT_HEADERS, exportRow, safeText, toCsv } from "../../../lib/export";
+import { guard, json, listVisits } from "../../../lib/server";
+
+export const dynamic = "force-dynamic";
+
+const WIDTHS = [22, 14, 17, 18, 30, 40, 40, 30, 30, 12, 10, 10, 14, 20, 60];
+
+export async function GET(request: Request) {
+  const viewer = await guard(request, false);
+  if (viewer instanceof Response) return viewer;
+  const url = new URL(request.url);
+  const format = url.searchParams.get("format") === "csv" ? "csv" : "xlsx";
+  const visits = applyFilters(await listVisits(), filtersFromParams(url.searchParams));
+  const stamp = new Date().toISOString().slice(0, 10);
+  const base = `客户拜访记录-${stamp}`;
+  const disposition = (ext: string) =>
+    `attachment; filename="visits-${stamp}.${ext}"; filename*=UTF-8''${encodeURIComponent(`${base}.${ext}`)}`;
+
+  if (format === "csv") {
+    return new Response(toCsv(visits), {
+      headers: {
+        "content-type": "text/csv; charset=utf-8",
+        "content-disposition": disposition("csv"),
+        "cache-control": "private, no-store",
+      },
+    });
+  }
+
+  const header = EXPORT_HEADERS.map((h) => ({ value: h, fontWeight: "bold" as const, backgroundColor: "#E0E7FF" }));
+  const rows = visits.map((v) =>
+    exportRow(v).map((cell) =>
+      typeof cell === "number" ? { value: cell, type: Number, format: "#,##0.00" } : { value: safeText(cell), type: String },
+    ),
+  );
+  if (rows.length === 0) return json({ error: "没有可导出的记录" }, 404);
+  const buffer = await writeXlsxFile([header, ...rows], {
+    columns: WIDTHS.map((width) => ({ width })),
+    stickyRowsCount: 1,
+    sheet: "拜访记录",
+  } as never).toBuffer();
+  return new Response(new Uint8Array(buffer), {
+    headers: {
+      "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "content-disposition": disposition("xlsx"),
+      "cache-control": "private, no-store",
+    },
+  });
+}
