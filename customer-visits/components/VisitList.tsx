@@ -91,7 +91,7 @@ export default function VisitList({ visits, total, filters, onSort, onOpen, onDe
                 </td>
                 <td className="actions-col" onClick={(e) => e.stopPropagation()}>
                   <div className="row-actions">
-                    {v.followUpDate && !v.followUpDone && (
+                    {v.canEdit && v.followUpDate && !v.followUpDone && (
                       <button className="icon-btn" title="标记已跟进" aria-label="标记已跟进" onClick={() => onMarkDone(v.id)}>
                         <Icon name="check" />
                       </button>
@@ -102,9 +102,11 @@ export default function VisitList({ visits, total, filters, onSort, onOpen, onDe
                     <button className="icon-btn" title="编辑" aria-label="编辑" onClick={() => onOpen(v.id)}>
                       <Icon name="edit" />
                     </button>
-                    <button className="icon-btn danger" title="删除" aria-label="删除" onClick={() => onDelete(v)}>
-                      <Icon name="trash" />
-                    </button>
+                    {v.canEdit && (
+                      <button className="icon-btn danger" title="删除" aria-label="删除" onClick={() => onDelete(v)}>
+                        <Icon name="trash" />
+                      </button>
+                    )}
                   </div>
                 </td>
               </tr>
@@ -140,7 +142,7 @@ export default function VisitList({ visits, total, filters, onSort, onOpen, onDe
               </div>
             )}
             <div className="vcard-actions" onClick={(e) => e.stopPropagation()}>
-              {v.followUpDate && !v.followUpDone && (
+              {v.canEdit && v.followUpDate && !v.followUpDone && (
                 <button className="btn ghost sm" onClick={() => onMarkDone(v.id)}>
                   <Icon name="check" size={14} /> 已跟进
                 </button>
@@ -148,9 +150,11 @@ export default function VisitList({ visits, total, filters, onSort, onOpen, onDe
               <button className="btn ghost sm" onClick={() => onOpen(v.id, "summary")}>
                 <Icon name="doc" size={14} /> 摘要
               </button>
-              <button className="btn ghost sm danger" onClick={() => onDelete(v)}>
-                <Icon name="trash" size={14} /> 删除
-              </button>
+              {v.canEdit && (
+                <button className="btn ghost sm danger" onClick={() => onDelete(v)}>
+                  <Icon name="trash" size={14} /> 删除
+                </button>
+              )}
             </div>
           </article>
         ))}

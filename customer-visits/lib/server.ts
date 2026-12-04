@@ -4,7 +4,8 @@ import { sql } from "./db";
 import { addDays } from "./dates";
 import type { Visit, VisitInput } from "./types";
 
-const COLUMNS = `
+// canEditParam 为占位符（如 "$1"），对应当前访客的 sub：只有创建者可以修改/删除，示例数据所有人可改。
+const columns = (canEditParam: string) => `
   id, customer, contact,
   to_char(visit_at, 'YYYY-MM-DD"T"HH24:MI') as "visitAt",
   location, purpose,
@@ -15,6 +16,7 @@ const COLUMNS = `
   stage, amount::float8 as amount, tags,
   is_sample as "isSample",
   created_by_name as "createdByName",
+  (created_by = ${canEditParam} or is_sample) as "canEdit",
   to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as "updatedAt"
 `;
 
@@ -90,12 +92,12 @@ export async function readJson(request: Request, maxBytes = 100_000): Promise<un
 const MAX_ROWS = 5000;
 const MAX_VISITS = 20000;
 
-export async function listVisits(): Promise<Visit[]> {
-  return sql<Visit>(`select ${COLUMNS} from visits order by visit_at desc limit ${MAX_ROWS}`);
+export async function listVisits(viewerSub: string): Promise<Visit[]> {
+  return sql<Visit>(`select ${columns("$1")} from visits order by visit_at desc limit ${MAX_ROWS}`, [viewerSub]);
 }
 
-export async function getVisit(id: string): Promise<Visit | undefined> {
-  return (await sql<Visit>(`select ${COLUMNS} from visits where id = $1`, [id]))[0];
+export async function getVisit(id: string, viewerSub: string): Promise<Visit | undefined> {
+  return (await sql<Visit>(`select ${columns("$2")} from visits where id = $1`, [id, viewerSub]))[0];
 }
 
 export async function countVisits(): Promise<number> {
@@ -103,42 +105,59 @@ export async function countVisits(): Promise<number> {
   return Number(rows[0]?.n ?? 0);
 }
 
-export async function insertVisit(input: VisitInput, viewer: Viewer, isSample = false): Promise<Visit> {
-  const id = randomUUID();
-  await sql(
-    `insert into visits (id, customer, contact, visit_at, location, purpose, key_points, needs, conclusion,
-       next_actions, follow_up_date, follow_up_done, stage, amount, tags, is_sample, created_by, created_by_name)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,nullif($11,'')::date,$12,$13,$14,$15::jsonb,$16,$17,$18)`,
-    [
-      id,
-      input.customer,
-      input.contact,
-      input.visitAt,
-      input.location,
-      input.purpose,
-      input.keyPoints,
-      input.needs,
-      input.conclusion,
-      input.nextActions,
-      input.followUpDate,
-      input.followUpDone,
-      input.stage,
-      input.amount,
-      JSON.stringify(input.tags),
-      isSample,
-      viewer.sub,
-      viewer.name,
-    ],
-  );
-  return (await getVisit(id))!;
+const INSERT_COLS = `id, customer, contact, visit_at, location, purpose, key_points, needs, conclusion,
+  next_actions, follow_up_date, follow_up_done, stage, amount, tags, is_sample, created_by, created_by_name`;
+
+function insertParams(input: VisitInput, viewer: Viewer, isSample: boolean): unknown[] {
+  return [
+    randomUUID(),
+    input.customer,
+    input.contact,
+    input.visitAt,
+    input.location,
+    input.purpose,
+    input.keyPoints,
+    input.needs,
+    input.conclusion,
+    input.nextActions,
+    input.followUpDate,
+    input.followUpDone,
+    input.stage,
+    input.amount,
+    JSON.stringify(input.tags),
+    isSample,
+    viewer.sub,
+    viewer.name,
+  ];
 }
 
-export async function updateVisit(id: string, input: VisitInput): Promise<Visit | undefined> {
-  await sql(
+const placeholders = (offset: number) => {
+  const n = (i: number) => `$${offset + i}`;
+  return `(${n(1)},${n(2)},${n(3)},${n(4)},${n(5)},${n(6)},${n(7)},${n(8)},${n(9)},${n(10)},nullif(${n(11)},'')::date,${n(12)},${n(13)},${n(14)},${n(15)}::jsonb,${n(16)},${n(17)},${n(18)})`;
+};
+
+export async function insertVisit(input: VisitInput, viewer: Viewer): Promise<Visit> {
+  const rows = await sql<Visit>(
+    `insert into visits (${INSERT_COLS}) values ${placeholders(0)} returning ${columns("$17")}`,
+    insertParams(input, viewer, false),
+  );
+  return rows[0];
+}
+
+export type WriteResult<T> = { ok: true; value: T } | { ok: false; status: 403 | 404 };
+
+async function denial(id: string): Promise<{ ok: false; status: 403 | 404 }> {
+  const exists = await sql("select 1 from visits where id = $1", [id]);
+  return { ok: false, status: exists.length ? 403 : 404 };
+}
+
+export async function updateVisit(id: string, input: VisitInput, viewer: Viewer): Promise<WriteResult<Visit>> {
+  const rows = await sql<Visit>(
     `update visits set customer=$2, contact=$3, visit_at=$4, location=$5, purpose=$6, key_points=$7, needs=$8,
        conclusion=$9, next_actions=$10, follow_up_date=nullif($11,'')::date, follow_up_done=$12, stage=$13,
        amount=$14, tags=$15::jsonb, updated_at=now()
-     where id=$1`,
+     where id=$1 and (created_by = $16 or is_sample)
+     returning ${columns("$16")}`,
     [
       id,
       input.customer,
@@ -155,14 +174,18 @@ export async function updateVisit(id: string, input: VisitInput): Promise<Visit 
       input.stage,
       input.amount,
       JSON.stringify(input.tags),
+      viewer.sub,
     ],
   );
-  return getVisit(id);
+  return rows[0] ? { ok: true, value: rows[0] } : denial(id);
 }
 
-export async function deleteVisit(id: string): Promise<boolean> {
-  const rows = await sql<{ id: string }>("delete from visits where id = $1 returning id", [id]);
-  return rows.length > 0;
+export async function deleteVisit(id: string, viewer: Viewer): Promise<WriteResult<true>> {
+  const rows = await sql<{ id: string }>(
+    "delete from visits where id = $1 and (created_by = $2 or is_sample) returning id",
+    [id, viewer.sub],
+  );
+  return rows.length ? { ok: true, value: true } : denial(id);
 }
 
 export async function assertCapacity(extra = 1): Promise<boolean> {
@@ -422,10 +445,8 @@ export async function insertSamples(viewer: Viewer, today: string): Promise<numb
       tags: ["物流", "示例"],
     },
   ];
-  let n = 0;
-  for (const s of samples) {
-    await insertVisit(s, viewer, true);
-    n++;
-  }
-  return n;
+  const params = samples.flatMap((s) => insertParams(s, viewer, true));
+  const values = samples.map((_, i) => placeholders(i * 18)).join(",");
+  await sql(`insert into visits (${INSERT_COLS}) values ${values}`, params);
+  return samples.length;
 }

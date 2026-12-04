@@ -29,10 +29,11 @@ export interface Visit {
   tags: string[];
   isSample: boolean;
   createdByName: string;
+  canEdit: boolean;
   updatedAt: string;
 }
 
-export type VisitInput = Omit<Visit, "id" | "isSample" | "createdByName" | "updatedAt">;
+export type VisitInput = Omit<Visit, "id" | "isSample" | "createdByName" | "canEdit" | "updatedAt">;
 
 export const emptyInput = (now: Date = new Date()): VisitInput => {
   const p = (n: number) => String(n).padStart(2, "0");

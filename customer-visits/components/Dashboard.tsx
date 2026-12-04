@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Bar, BarChart, CartesianGrid, Cell, ComposedChart, Legend, Line, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import dynamic from "next/dynamic";
 import { fmtMoney, todayStr } from "../lib/dates";
 import { computeKpis, computeRanking, computeReminders, computeStages, computeTrend, type Reminder } from "../lib/stats";
 import { STAGE_COLORS, type Visit } from "../lib/types";
@@ -14,7 +14,13 @@ interface Props {
   onMarkDone: (id: string) => void;
 }
 
-const wan = (n: number) => (n >= 1e4 ? `${Math.round(n / 1e4)}万` : String(n));
+const chartSlot = (height: number) =>
+  function ChartLoading() {
+    return <div className="chart-skel" style={{ height }} aria-hidden />;
+  };
+const TrendChart = dynamic(() => import("./Charts").then((m) => m.TrendChart), { ssr: false, loading: chartSlot(260) });
+const StagePie = dynamic(() => import("./Charts").then((m) => m.StagePie), { ssr: false, loading: chartSlot(220) });
+const StageAmountChart = dynamic(() => import("./Charts").then((m) => m.StageAmountChart), { ssr: false, loading: chartSlot(220) });
 
 export default function Dashboard({ visits, endDate, onOpen, onMarkDone }: Props) {
   const today = todayStr();
@@ -53,20 +59,7 @@ export default function Dashboard({ visits, endDate, onOpen, onMarkDone }: Props
             </div>
           </header>
           <div className="chart">
-            <ResponsiveContainer width="100%" height={260}>
-              <ComposedChart data={trend} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e5e7eb" />
-                <XAxis dataKey="label" tick={{ fontSize: 12 }} tickLine={false} interval="preserveStartEnd" />
-                <YAxis allowDecimals={false} tick={{ fontSize: 12 }} tickLine={false} axisLine={false} />
-                <Tooltip
-                  labelFormatter={(_l, p) => (unit === "week" ? `${p?.[0]?.payload?.key ?? ""} 起的一周` : (p?.[0]?.payload?.key ?? ""))}
-                  contentStyle={{ borderRadius: 10, border: "1px solid #e5e7eb" }}
-                />
-                <Legend wrapperStyle={{ fontSize: 12 }} />
-                <Bar dataKey="visits" name="拜访次数" fill="#6366f1" radius={[6, 6, 0, 0]} maxBarSize={32} />
-                <Line dataKey="customers" name="拜访客户数" stroke="#f59e0b" strokeWidth={2} dot={{ r: 3 }} type="monotone" />
-              </ComposedChart>
-            </ResponsiveContainer>
+            <TrendChart data={trend} unit={unit} />
           </div>
         </section>
 
@@ -111,17 +104,7 @@ export default function Dashboard({ visits, endDate, onOpen, onMarkDone }: Props
             <Empty />
           ) : (
             <div className="chart">
-              <ResponsiveContainer width="100%" height={220}>
-                <PieChart>
-                  <Pie data={pie} dataKey="count" nameKey="stage" innerRadius={52} outerRadius={84} paddingAngle={2} stroke="none">
-                    {pie.map((s) => (
-                      <Cell key={s.stage} fill={STAGE_COLORS[s.stage]} />
-                    ))}
-                  </Pie>
-                  <Tooltip formatter={(v, n) => [`${v} 家`, n]} contentStyle={{ borderRadius: 10, border: "1px solid #e5e7eb" }} />
-                  <Legend wrapperStyle={{ fontSize: 12 }} />
-                </PieChart>
-              </ResponsiveContainer>
+              <StagePie data={pie} />
             </div>
           )}
         </section>
@@ -132,19 +115,7 @@ export default function Dashboard({ visits, endDate, onOpen, onMarkDone }: Props
             <span className="muted">单位：元</span>
           </header>
           <div className="chart">
-            <ResponsiveContainer width="100%" height={220}>
-              <BarChart data={stages} margin={{ top: 8, right: 8, left: -10, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e5e7eb" />
-                <XAxis dataKey="stage" tick={{ fontSize: 11 }} tickLine={false} interval={0} />
-                <YAxis tickFormatter={wan} tick={{ fontSize: 12 }} tickLine={false} axisLine={false} />
-                <Tooltip formatter={(v) => [fmtMoney(Number(v)), "预计金额"]} contentStyle={{ borderRadius: 10, border: "1px solid #e5e7eb" }} />
-                <Bar dataKey="amount" radius={[6, 6, 0, 0]} maxBarSize={36}>
-                  {stages.map((s) => (
-                    <Cell key={s.stage} fill={STAGE_COLORS[s.stage]} />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
+            <StageAmountChart data={stages} />
           </div>
         </section>
 
@@ -221,10 +192,12 @@ function ReminderList({ reminders, onOpen, onMarkDone }: { reminders: Reminder[]
               {r.visit.nextActions ? ` · ${r.visit.nextActions.replace(/\s+/g, " ").slice(0, 40)}` : ""}
             </small>
           </button>
-          <button className="btn ghost sm" onClick={() => onMarkDone(r.visit.id)} title="标记为已跟进">
-            <Icon name="check" size={14} />
-            已跟进
-          </button>
+          {r.visit.canEdit && (
+            <button className="btn ghost sm" onClick={() => onMarkDone(r.visit.id)} title="标记为已跟进">
+              <Icon name="check" size={14} />
+              已跟进
+            </button>
+          )}
         </li>
       ))}
     </ul>

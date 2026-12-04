@@ -1,16 +1,69 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api } from "../lib/api";
+import dynamic from "next/dynamic";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { api, ApiError } from "../lib/api";
 import { todayStr } from "../lib/dates";
 import { applyFilters, defaultFilters, type Filters, type SortKey } from "../lib/filters";
 import type { Visit, VisitInput } from "../lib/types";
 import Dashboard from "./Dashboard";
 import FilterBar from "./FilterBar";
-import Summary from "./Summary";
-import VisitForm from "./VisitForm";
 import VisitList from "./VisitList";
 import { Icon } from "./ui";
+
+const Summary = dynamic(() => import("./Summary"), { ssr: false, loading: () => <div className="card chart-skel" style={{ height: 320 }} aria-hidden /> });
+const VisitForm = dynamic(() => import("./VisitForm"), { ssr: false });
+
+const CACHE_KEY = "customer-visits:cache:v1";
+const CACHE_MAX_CHARS = 2_000_000;
+type ListResult = Awaited<ReturnType<typeof api.list>>;
+type Cached = { visits: Visit[]; viewer: string; at: number };
+
+function readCache(): Cached | null {
+  try {
+    const raw = localStorage.getItem(CACHE_KEY);
+    if (!raw) return null;
+    const c = JSON.parse(raw) as Cached;
+    return Array.isArray(c.visits) ? c : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCache(c: Cached | null): void {
+  try {
+    if (!c) return localStorage.removeItem(CACHE_KEY);
+    const raw = JSON.stringify(c);
+    if (raw.length <= CACHE_MAX_CHARS) localStorage.setItem(CACHE_KEY, raw);
+    else localStorage.removeItem(CACHE_KEY);
+  } catch {
+    /* storage full or disabled */
+  }
+}
+
+type EarlyResult = { status: number; data: { error?: string } & Partial<ListResult> } | null;
+
+function takeFirstList(): Promise<ListResult> | null {
+  if (typeof window === "undefined") return null;
+  const w = window as { __cvFirstList?: Promise<EarlyResult> };
+  const early = w.__cvFirstList;
+  delete w.__cvFirstList;
+  if (!early) return api.list();
+  return early.then((r) => {
+    if (!r) return api.list();
+    if (r.status < 200 || r.status >= 300) throw new ApiError(r.data.error ?? `请求失败（${r.status}）`, r.status);
+    return r.data as ListResult;
+  });
+}
+
+let firstList = takeFirstList();
+firstList?.catch(() => undefined);
+
+function warmChunks() {
+  void import("./VisitForm");
+  void import("./Summary");
+  void import("./ExportDialog");
+}
 
 type Tab = "dashboard" | "records" | "summary";
 type Editing = { id: string | null; tab: "edit" | "summary" } | null;
@@ -26,6 +79,7 @@ export default function App() {
   const [viewer, setViewer] = useState("");
   const [syncError, setSyncError] = useState("");
   const [syncedAt, setSyncedAt] = useState<Date | null>(null);
+  const [fromCache, setFromCache] = useState(false);
   const [tab, setTab] = useState<Tab>("dashboard");
   const [filters, setFilters] = useState<Filters>(defaultFilters);
   const [editing, setEditing] = useState<Editing>(null);
@@ -38,17 +92,42 @@ export default function App() {
     setTimeout(() => setToast((cur) => (cur === m ? "" : cur)), 3200);
   }, []);
 
+  useLayoutEffect(() => {
+    const c = readCache();
+    if (!c) return;
+    setVisits((cur) => cur ?? c.visits);
+    setViewer((cur) => cur || c.viewer);
+    setSyncedAt((cur) => cur ?? new Date(c.at));
+    setFromCache(true);
+  }, []);
+
   const load = useCallback(async () => {
     try {
-      const r = await api.list();
+      const pendingFirst = firstList;
+      firstList = null;
+      const r = await (pendingFirst ?? api.list());
       if (pending.current > 0) return;
       setVisits(r.visits);
       setViewer(r.viewer.name);
       setSyncError("");
       setSyncedAt(new Date());
+      setFromCache(false);
     } catch (e) {
+      if (e instanceof ApiError && e.status === 401) writeCache(null);
       setSyncError(e instanceof Error ? e.message : "同步失败");
     }
+  }, []);
+
+  useEffect(() => {
+    if (visits && !fromCache) writeCache({ visits, viewer, at: Date.now() });
+  }, [visits, viewer, fromCache]);
+
+  useEffect(() => {
+    const idle = (window as { requestIdleCallback?: (cb: () => void) => number }).requestIdleCallback;
+    const t = idle ? idle(warmChunks) : window.setTimeout(warmChunks, 1500);
+    return () => {
+      if (!idle) clearTimeout(t);
+    };
   }, []);
 
   useEffect(() => {
@@ -177,6 +256,8 @@ export default function App() {
                 <button className="link" onClick={() => void load()}>
                   同步失败 · 点击重试
                 </button>
+              ) : syncedAt && fromCache ? (
+                `正在更新… 显示的是 ${syncedAt.toLocaleTimeString("zh-CN", { hour12: false })} 的数据`
               ) : syncedAt ? (
                 `已同步 ${syncedAt.toLocaleTimeString("zh-CN", { hour12: false })}${viewer ? ` · ${viewer}` : ""}`
               ) : (
@@ -238,21 +319,22 @@ export default function App() {
           </div>
         )}
 
-        {visits === null ? (
+        {visits === null && syncError ? (
           <div className="loading">
-            {syncError ? (
-              <>
-                <p>{syncError}</p>
-                <button className="btn primary" onClick={() => void load()}>
-                  重试
-                </button>
-              </>
-            ) : (
-              <>
-                <div className="spinner" />
-                <p>正在加载数据…</p>
-              </>
-            )}
+            <p>{syncError}</p>
+            <button className="btn primary" onClick={() => void load()}>
+              重试
+            </button>
+          </div>
+        ) : visits === null ? (
+          <div className="skeleton" role="status" aria-label="正在加载数据">
+            <div className="skel-bar" style={{ height: 52 }} />
+            <div className="skel-kpis">
+              {[0, 1, 2, 3, 4].map((i) => (
+                <div key={i} className="skel-bar" style={{ height: 96 }} />
+              ))}
+            </div>
+            <div className="skel-bar" style={{ height: 300 }} />
           </div>
         ) : (
           <>

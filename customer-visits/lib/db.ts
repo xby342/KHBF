@@ -23,6 +23,11 @@ export async function sql<T = Record<string, unknown>>(
   return (await (await g.__pglite).query<T>(text, params)).rows;
 }
 
+// 冷启动时让数据库连接与身份校验并行建立，而不是排在其后。
+export function warmDb(): void {
+  sql("select 1").catch(() => undefined);
+}
+
 async function startLocal(): Promise<PGlite> {
   const db = new PGlite();
   const files = (await readdir("migrations").catch(() => [])).filter((f) => f.endsWith(".sql")).sort();

@@ -14,7 +14,7 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   const format = url.searchParams.get("format") === "csv" ? "csv" : "xlsx";
   const scope = url.searchParams.get("scope") ?? "filter";
-  const all = await listVisits();
+  const all = await listVisits(viewer.sub);
 
   let visits = all;
   let nameTag = new Date().toISOString().slice(0, 10);

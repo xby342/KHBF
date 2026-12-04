@@ -1,8 +1,8 @@
+import { warmDb } from "../../../lib/db";
 import { todayStr } from "../../../lib/dates";
 import {
   assertCapacity,
   claimInitialSeed,
-  countVisits,
   guard,
   insertSamples,
   insertVisit,
@@ -15,12 +15,15 @@ import { parseVisitInput, ValidationError } from "../../../lib/validate";
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
+  warmDb();
   const viewer = await guard(request, false);
   if (viewer instanceof Response) return viewer;
-  if ((await countVisits()) === 0 && (await claimInitialSeed())) {
+  let visits = await listVisits(viewer.sub);
+  if (visits.length === 0 && (await claimInitialSeed())) {
     await insertSamples(viewer, todayStr());
+    visits = await listVisits(viewer.sub);
   }
-  return json({ visits: await listVisits(), viewer: { name: viewer.name } });
+  return json({ visits, viewer: { name: viewer.name } });
 }
 
 export async function POST(request: Request) {

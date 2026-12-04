@@ -37,6 +37,7 @@ const pick = (v: Visit): VisitInput => ({
 
 export default function VisitForm({ visit, initialTab, customers, tagOptions, onCreate, onUpdate, onDelete, onClose, onToast }: Props) {
   const isNew = visit === null;
+  const readOnly = visit !== null && !visit.canEdit;
   const [form, setForm] = useState<VisitInput>(() => (visit ? pick(visit) : emptyInput()));
   const [tab, setTab] = useState(initialTab);
   const [tagText, setTagText] = useState("");
@@ -53,7 +54,7 @@ export default function VisitForm({ visit, initialTab, customers, tagOptions, on
 
   const save = useCallback(async () => {
     const snapshot = latest.current;
-    if (!visit || snapshot.customer.trim() === "" || !snapshot.visitAt) return true;
+    if (!visit || readOnly || snapshot.customer.trim() === "" || !snapshot.visitAt) return true;
     const json = JSON.stringify(snapshot);
     if (json === saved.current) return true;
     setStatus("saving");
@@ -61,14 +62,14 @@ export default function VisitForm({ visit, initialTab, customers, tagOptions, on
     if (ok) saved.current = json;
     setStatus(ok ? "saved" : "error");
     return ok;
-  }, [visit, onUpdate]);
+  }, [visit, readOnly, onUpdate]);
 
   useEffect(() => {
-    if (isNew) return;
+    if (isNew || readOnly) return;
     if (JSON.stringify(form) === saved.current) return;
     const t = setTimeout(() => void save(), 800);
     return () => clearTimeout(t);
-  }, [form, isNew, save]);
+  }, [form, isNew, readOnly, save]);
 
   const close = async () => {
     if (!isNew && !(await save())) {
@@ -110,7 +111,9 @@ export default function VisitForm({ visit, initialTab, customers, tagOptions, on
         <header className="sheet-h">
           <div>
             <h2>{isNew ? "新增拜访记录" : "拜访记录"}</h2>
-            {!isNew && (
+            {readOnly ? (
+              <span className="save-state">仅创建者{visit.createdByName ? `（${visit.createdByName}）` : ""}可修改，当前为只读</span>
+            ) : !isNew && (
               <span className={`save-state ${status}`}>
                 {status === "saving" ? "保存中…" : status === "error" ? "保存失败，将自动重试" : status === "saved" ? "已自动保存" : "修改后自动保存"}
               </span>
@@ -147,6 +150,7 @@ export default function VisitForm({ visit, initialTab, customers, tagOptions, on
                 if (isNew) void submitNew();
               }}
             >
+              <fieldset className="form-fields" disabled={readOnly}>
               <div className="grid2">
                 <label className={touched && !form.customer.trim() ? "err" : ""}>
                   <span>客户名称 *</span>
@@ -267,12 +271,13 @@ export default function VisitForm({ visit, initialTab, customers, tagOptions, on
                   </datalist>
                 </div>
               </div>
+              </fieldset>
             </form>
           )}
         </div>
 
         <footer className="sheet-f">
-          {!isNew && visit && (
+          {!isNew && visit && !readOnly && (
             <button className="btn ghost danger" onClick={() => onDelete(visit)}>
               <Icon name="trash" size={16} /> 删除
             </button>

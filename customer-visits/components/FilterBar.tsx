@@ -1,10 +1,12 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useMemo, useState } from "react";
 import { defaultFilters, hasActiveFilters, type Filters, type FollowFilter, type SortKey } from "../lib/filters";
 import { STAGES, STAGE_COLORS, type Stage, type Visit } from "../lib/types";
-import ExportDialog from "./ExportDialog";
 import { Icon } from "./ui";
+
+const ExportDialog = dynamic(() => import("./ExportDialog"), { ssr: false });
 
 const SORT_LABELS: Record<SortKey, string> = {
   visitAt: "拜访时间",
