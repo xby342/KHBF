@@ -1,0 +1,9 @@
+{
+  "name": "销售客户拜访看板",
+  "short_name": "拜访看板",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f4f6fb",
+  "theme_color": "#4f6df5",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

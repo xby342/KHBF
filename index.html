@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>销售客户拜访看板</title>
+<link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">
+<link rel="icon" href="icon.svg">
+<meta name="theme-color" content="#4f6df5">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="logo">访</div>
+    <div>
+      <h1>销售客户拜访看板</h1>
+      <p>记录每一次拜访，实时洞察客户推进情况</p>
+    </div>
+  </div>
+  <div class="actions">
+    <button class="btn sync" id="btnSync"><i class="dot"></i><span id="syncLabel">未同步</span></button>
+    <button class="btn" id="btnSample">载入示例数据</button>
+    <button class="btn" id="btnImport">导入</button>
+    <button class="btn" id="btnExport">导出 / 分享</button>
+    <button class="btn danger" id="btnClear">清空</button>
+    <button class="btn primary" id="btnAdd">＋ 新增拜访记录</button>
+    <input type="file" id="fileInput" accept=".csv,.json" hidden>
+  </div>
+</header>
+
+<main>
+  <section class="filters card">
+    <div class="seg" id="rangeSeg">
+      <button data-v="7">近7天</button>
+      <button data-v="30" class="on">近30天</button>
+      <button data-v="90">近90天</button>
+      <button data-v="365">近1年</button>
+      <button data-v="all">全部</button>
+    </div>
+    <select id="fOwner"><option value="">全部销售</option></select>
+    <select id="fStage"><option value="">全部阶段</option></select>
+    <select id="fType"><option value="">全部拜访方式</option></select>
+    <input id="fQuery" type="search" placeholder="搜索客户 / 联系人 / 备注…">
+    <button class="btn ghost" id="btnReset">重置筛选</button>
+  </section>
+
+  <section class="kpis" id="kpis"></section>
+
+  <section class="grid">
+    <div class="card span2">
+      <div class="card-h">
+        <h2>拜访趋势</h2>
+        <div class="ctrls">
+          <div class="seg small" id="metricSeg">
+            <button data-v="count" class="on">拜访次数</button>
+            <button data-v="amount">预计金额</button>
+          </div>
+          <div class="seg small" id="granSeg">
+            <button data-v="auto" class="on">自动</button>
+            <button data-v="day">日</button>
+            <button data-v="week">周</button>
+            <button data-v="month">月</button>
+          </div>
+        </div>
+      </div>
+      <div id="chartTrend" class="chart"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><h2>拜访方式占比</h2><span class="hint">点击筛选</span></div>
+      <div id="chartType" class="chart"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><h2>客户阶段分布</h2><span class="hint">按客户最新阶段 · 点击筛选</span></div>
+      <div id="chartStage" class="chart"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><h2>行业分布</h2><span class="hint">拜访次数 / 预计金额</span></div>
+      <div id="chartIndustry" class="chart"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><h2>销售排行</h2><span class="hint">点击筛选</span></div>
+      <div id="chartOwner" class="chart"></div>
+    </div>
+
+    <div class="card span2">
+      <div class="card-h"><h2>待跟进提醒</h2><span class="hint">各客户最近一次拜访的下次跟进日期</span></div>
+      <div id="followups" class="followups"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-h">
+      <h2>拜访记录 <span class="count" id="rowCount"></span></h2>
+      <span class="hint">点击表头排序 · 点击行编辑</span>
+    </div>
+    <div class="table-wrap">
+      <table id="table">
+        <thead>
+          <tr>
+            <th data-k="date">拜访日期</th>
+            <th data-k="company">客户公司</th>
+            <th data-k="contact">联系人</th>
+            <th data-k="industry">行业</th>
+            <th data-k="type">方式</th>
+            <th data-k="stage">阶段</th>
+            <th data-k="amount" class="r">预计金额(万)</th>
+            <th data-k="nextDate">下次跟进</th>
+            <th data-k="owner">销售</th>
+            <th>备注</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+      <div class="empty" id="empty" hidden>暂无符合条件的记录，点击右上角「新增拜访记录」或「载入示例数据」开始。</div>
+    </div>
+  </section>
+</main>
+
+<dialog id="dlg">
+  <form method="dialog" id="form">
+    <h3 id="dlgTitle">新增拜访记录</h3>
+    <div class="fields">
+      <label>拜访日期<input type="date" name="date" required></label>
+      <label>销售人员<input name="owner" list="ownerList" required placeholder="如：张伟"></label>
+      <label>客户公司<input name="company" list="companyList" required placeholder="如：华创科技"></label>
+      <label>联系人<input name="contact" placeholder="如：王总监"></label>
+      <label>所属行业<input name="industry" list="industryList" placeholder="如：制造业"></label>
+      <label>拜访方式<select name="type"></select></label>
+      <label>客户阶段<select name="stage"></select></label>
+      <label>预计金额（万元）<input type="number" name="amount" min="0" step="0.1" value="0"></label>
+      <label>下次跟进日期<input type="date" name="nextDate"></label>
+      <label class="full">拜访纪要<textarea name="notes" rows="3" placeholder="沟通要点、客户诉求、待办事项…"></textarea></label>
+    </div>
+    <datalist id="ownerList"></datalist>
+    <datalist id="companyList"></datalist>
+    <datalist id="industryList"></datalist>
+    <div class="dlg-actions">
+      <button type="button" class="btn danger" id="btnDelete" hidden>删除</button>
+      <span class="grow"></span>
+      <button type="button" class="btn" id="btnCancel">取消</button>
+      <button type="submit" class="btn primary">保存</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlgExport" class="small">
+  <form method="dialog" id="exportForm">
+    <h3>导出 / 分享记录</h3>
+    <div class="opt-group">
+      <div class="opt-title">导出范围</div>
+      <label class="opt"><input type="radio" name="scope" value="filtered" checked><span>当前筛选结果 <em id="cntFiltered"></em></span></label>
+      <label class="opt"><input type="radio" name="scope" value="all"><span>全部记录 <em id="cntAll"></em></span></label>
+    </div>
+    <div class="opt-group">
+      <div class="opt-title">导出格式</div>
+      <label class="opt"><input type="radio" name="fmt" value="xlsx" checked><span>Excel 表格（.xlsx）<em>推荐，微信 / 邮件直接发送</em></span></label>
+      <label class="opt"><input type="radio" name="fmt" value="csv"><span>CSV 文件（.csv）<em>通用格式</em></span></label>
+      <label class="opt"><input type="radio" name="fmt" value="json"><span>JSON 备份（.json）<em>可在本页面「导入」还原</em></span></label>
+      <label class="opt"><input type="radio" name="fmt" value="copy"><span>复制到剪贴板<em>粘贴到 Excel、钉钉、聊天窗口</em></span></label>
+    </div>
+    <div class="dlg-actions">
+      <span class="grow"></span>
+      <button type="button" class="btn" id="btnExportCancel">取消</button>
+      <button type="submit" class="btn primary" id="btnExportGo">导出</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlgSync" class="small">
+  <form method="dialog" id="syncForm">
+    <h3>多端同步</h3>
+    <p class="sync-desc">在每台设备上填写相同的「同步空间」和「密钥」，记录会自动合并同步。首次使用的空间名会自动创建，请自行设置密钥并妥善保管。</p>
+    <div class="fields one">
+      <label>同步空间名<input name="space" placeholder="如：sales-team（3-40位字母/数字/_/-）" autocomplete="off" required pattern="[A-Za-z0-9_\-]{3,40}"></label>
+      <label>密钥<input name="key" type="password" placeholder="至少 6 位" autocomplete="off" required minlength="6"></label>
+    </div>
+    <div class="sync-status" id="syncStatus"></div>
+    <div class="dlg-actions wrap">
+      <button type="button" class="btn danger" id="btnSyncOff" hidden>关闭同步</button>
+      <button type="button" class="btn" id="btnSyncNow" hidden>立即同步</button>
+      <button type="button" class="btn" id="btnPair" hidden>复制手机配对链接</button>
+      <span class="grow"></span>
+      <button type="button" class="btn" id="btnSyncCancel">关闭</button>
+      <button type="submit" class="btn primary" id="btnSyncOn">开启同步</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="tip" class="tip" hidden></div>
+<div id="toast" class="toast" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

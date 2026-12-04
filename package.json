@@ -1,0 +1,17 @@
+{
+  "name": "visit-tracker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "销售客户拜访看板（含多端同步）",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js",
+    "build": "node scripts/migrate.mjs"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.2.17",
+    "pg": "^8.13.0"
+  }
+}
