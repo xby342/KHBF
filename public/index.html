@@ -6,7 +6,7 @@
 <title>客户拜访看板</title>
 <link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">
 <link rel="icon" href="icon.svg">
-<meta name="theme-color" content="#4f6df5">
+<meta name="theme-color" content="#4f6df5" id="metaTheme">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -20,6 +20,7 @@
   </div>
   <div class="actions">
     <button class="btn sync" id="btnSync"><i class="dot"></i><span id="syncLabel">未同步</span></button>
+    <button class="btn" id="btnTheme">主题颜色</button>
     <button class="btn" id="btnSample">载入示例数据</button>
     <button class="btn" id="btnImport">导入</button>
     <button class="btn" id="btnExport">导出 / 分享</button>
@@ -190,6 +191,25 @@
       <span class="grow"></span>
       <button type="button" class="btn" id="btnSyncCancel">关闭</button>
       <button type="submit" class="btn primary" id="btnSyncOn">开启同步</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlgTheme" class="small">
+  <form method="dialog" id="themeForm">
+    <h3>主题颜色</h3>
+    <div class="opt-title">预设配色</div>
+    <div class="swatches" id="swatches"></div>
+    <div class="opt-title">自定义主色</div>
+    <div class="theme-custom">
+      <label>主色<input type="color" id="themeColor" value="#4f6df5"></label>
+      <label class="chk"><input type="checkbox" id="themeDark">深色背景</label>
+    </div>
+    <div class="theme-note" id="themeNote">配色只保存在当前浏览器，刷新后保持；文字颜色会自动调整以保证可读。</div>
+    <div class="dlg-actions">
+      <button type="button" class="btn" id="btnThemeReset">恢复默认</button>
+      <span class="grow"></span>
+      <button type="submit" class="btn primary" id="btnThemeClose">完成</button>
     </div>
   </form>
 </dialog>

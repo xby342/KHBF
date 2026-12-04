@@ -35,6 +35,82 @@ function loadJson(k, d) {
   try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; }
 }
 
+// ---- 主题颜色：CSS 变量 + localStorage（仅本机保存，不进入同步数据）----
+const THEME_KEY = STORE + '.theme';
+const HEX_RE = /^#[0-9a-fA-F]{6}$/;
+const THEME_VARS = ['--brand', '--brand2', '--brand-text', '--on-brand', '--bg', '--card', '--ink', '--muted', '--line', '--scheme'];
+const PRESETS = [
+  { id: 'default', name: '默认蓝紫', brand: '#4f6df5', brand2: '#7c5cff' },
+  { id: 'ocean', name: '海洋青', brand: '#0891b2', brand2: '#2563eb' },
+  { id: 'forest', name: '森林绿', brand: '#16a34a', brand2: '#0d9488' },
+  { id: 'sunset', name: '落日橙', brand: '#ea580c', brand2: '#db2777' },
+  { id: 'rose', name: '玫瑰红', brand: '#e11d48', brand2: '#c026d3' },
+  { id: 'graphite', name: '石墨灰', brand: '#475569', brand2: '#64748b' },
+  { id: 'night', name: '深色夜间', brand: '#7c8cff', brand2: '#b18cff', dark: true }
+];
+const hex2rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const rgb2hex = c => '#' + c.map(v => Math.round(Math.min(255, Math.max(0, v))).toString(16).padStart(2, '0')).join('');
+const mix = (a, b, t) => { const x = hex2rgb(a), y = hex2rgb(b); return rgb2hex(x.map((v, i) => v * t + y[i] * (1 - t))); };
+const lum = h => { const [r, g, b] = hex2rgb(h).map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+const contrast = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+function rgb2hsl([r, g, b]) {
+  r /= 255; g /= 255; b /= 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+  if (!d) return [0, 0, l];
+  const sat = d / (1 - Math.abs(2 * l - 1));
+  const h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [(h * 60 + 360) % 360, sat, l];
+}
+function hsl2hex(h, sat, l) {
+  const k = n => (n + h / 30) % 12, a = sat * Math.min(l, 1 - l);
+  const f = n => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+  return rgb2hex([f(0) * 255, f(8) * 255, f(4) * 255]);
+}
+function readableOn(color, bg, min = 4.5) {
+  if (contrast(color, bg) >= min) return color;
+  const [h, sat, l0] = rgb2hsl(hex2rgb(color)), step = lum(bg) > 0.4 ? -0.02 : 0.02;
+  for (let l = l0; l > 0 && l < 1; l += step) { const c = hsl2hex(h, sat, l); if (contrast(c, bg) >= min) return c; }
+  return lum(bg) > 0.4 ? '#000000' : '#ffffff';
+}
+function resolveTheme(saved) {
+  if (!saved) return null;
+  const preset = PRESETS.find(p => p.id === saved.preset);
+  if (preset && preset.id === 'default') return null;
+  const brand = preset ? preset.brand : saved.custom;
+  if (!HEX_RE.test(brand || '')) return null;
+  const dark = preset ? !!preset.dark : !!saved.dark;
+  let brand2 = preset?.brand2;
+  if (!brand2) { const [h, sat, l] = rgb2hsl(hex2rgb(brand)); brand2 = hsl2hex((h + 28) % 360, sat, l); }
+  const c = dark
+    ? { bg: mix(brand, '#0e111a', 0.07), card: mix(brand, '#1a1f2c', 0.06), ink: '#e8ebf4', muted: '#a3abc0' }
+    : { bg: mix(brand, '#ffffff', 0.07), card: '#ffffff', ink: '#1c2333', muted: '#5f6880' };
+  c.line = dark ? mix('#ffffff', c.card, 0.14) : mix(c.ink, c.bg, 0.12);
+  const brandText = readableOn(brand, c.card);
+  const onBrand = ['#ffffff', '#111827'].map(t => [t, Math.min(contrast(t, brand), contrast(t, brand2))]).sort((a, b) => b[1] - a[1])[0][0];
+  return { ...c, brand, brand2, brandText, onBrand, dark, adjusted: brandText.toLowerCase() !== brand.toLowerCase() };
+}
+function applyTheme(saved) {
+  const root = document.documentElement.style, t = resolveTheme(saved);
+  THEME_VARS.forEach(v => root.removeProperty(v));
+  if (t) {
+    Object.entries({ '--brand': t.brand, '--brand2': t.brand2, '--brand-text': t.brandText, '--on-brand': t.onBrand, '--bg': t.bg, '--card': t.card, '--ink': t.ink, '--muted': t.muted, '--line': t.line, '--scheme': t.dark ? 'dark' : 'light' })
+      .forEach(([k, v]) => root.setProperty(k, v));
+  }
+  document.getElementById('metaTheme')?.setAttribute('content', t ? t.brand : '#4f6df5');
+  return t;
+}
+function loadTheme() {
+  const t = loadJson(THEME_KEY, null);
+  if (!t || typeof t !== 'object') return null;
+  if (t.preset) return PRESETS.some(p => p.id === t.preset) ? { preset: t.preset } : null;
+  return HEX_RE.test(t.custom || '') ? { custom: t.custom.toLowerCase(), dark: !!t.dark } : null;
+}
+function saveTheme(t) {
+  try { t ? localStorage.setItem(THEME_KEY, JSON.stringify(t)) : localStorage.removeItem(THEME_KEY); } catch {}
+}
+let theme = loadTheme();
+applyTheme(theme);
+
 let tombstones = loadJson(STORE + '.tomb', []);
 let records = loadRecords();
 let syncCfg = loadJson(SYNC_KEY, null);
@@ -173,7 +249,7 @@ function renderKpis(list) {
     if (prev) { const d = Math.round((cur - prev) / prev * 100); sub1 += ` <span class="${d >= 0 ? 'up' : 'down'}">${d >= 0 ? '▲' : '▼'} ${Math.abs(d)}%</span>`; }
   }
   const cards = [
-    ['客户数', list.length, '位', sub1, '#4f6df5'],
+    ['客户数', list.length, '位', sub1, 'var(--brand)'],
     ['累计拜访次数', totalVisits, '次', `平均每位 ${list.length ? (totalVisits / list.length).toFixed(1) : 0} 次`, '#22c1c3'],
     ['跟进中商机', money(open.reduce((s, r) => s + num(r.amount), 0)), '', `${open.length} 位客户在推进`, '#7c5cff'],
     ['赢单金额', money(won.reduce((s, r) => s + num(r.amount), 0)), '', `${won.length} 位已成交`, '#16a34a'],
@@ -239,7 +315,7 @@ function renderTrend(list) {
   const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
   const ay = T + ih - (avg / max) * ih;
   s += `<line x1="${L}" x2="${W - R}" y1="${ay}" y2="${ay}" stroke="#f59e0b" stroke-dasharray="5 4"/><text x="${W - R}" y="${ay - 5}" text-anchor="end" font-size="11" fill="#f59e0b">每${gName}平均 ${avg.toFixed(1)}${unit}</text>`;
-  s += `<defs><linearGradient id="gt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7c5cff"/><stop offset="1" stop-color="#4f6df5"/></linearGradient></defs></svg>`;
+  s += `<defs><linearGradient id="gt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--brand2)"/><stop offset="1" style="stop-color:var(--brand)"/></linearGradient></defs></svg>`;
   el.innerHTML = s;
 }
 
@@ -268,7 +344,7 @@ function renderSource(list) {
     arcs += `<circle class="seg-arc" data-filter="source" data-val="${esc(x.name)}" ${tooltip(`${x.name}\n${x.v} 位 · ${Math.round(x.v / total * 100)}%${extra}`)} cx="90" cy="90" r="${R}" fill="none" stroke="${x.c}" stroke-width="26" stroke-dasharray="${Math.max(len - 1.5, 0.5)} ${C - len + 1.5}" stroke-dashoffset="${-off}" transform="rotate(-90 90 90)" opacity="${dim ? .25 : 1}" style="animation-delay:${i * 80}ms"/>`;
     off += len;
   });
-  el.innerHTML = `<div class="donut-wrap"><svg viewBox="0 0 180 180">${arcs}<text x="90" y="88" text-anchor="middle" font-size="26" font-weight="700" fill="#1c2333">${total}</text><text x="90" y="106" text-anchor="middle" font-size="11" fill="#7a8399">位客户</text></svg>
+  el.innerHTML = `<div class="donut-wrap"><svg viewBox="0 0 180 180">${arcs}<text x="90" y="88" text-anchor="middle" font-size="26" font-weight="700" style="fill:var(--ink)">${total}</text><text x="90" y="106" text-anchor="middle" font-size="11" style="fill:var(--muted)">位客户</text></svg>
   <div class="legend">${counts.map(x => `<div data-filter="source" data-val="${esc(x.name)}" class="${filters.source && filters.source !== x.name ? 'dim' : ''}"><i style="background:${x.c}"></i>${esc(x.name)}<b>${x.v}</b></div>`).join('')}</div></div>`;
 }
 
@@ -288,9 +364,9 @@ function renderStage(list) {
     const dim = filters.stage && filters.stage !== r.s;
     svg += `<g class="click" data-filter="stage" data-val="${r.s}" opacity="${dim ? .3 : 1}" ${tooltip(`${r.s}\n${r.n} 位客户\n预计金额 ${Math.round(r.amt * 10) / 10} 万`)}>
       <rect x="0" y="${y - 2}" width="${W}" height="${rowH - 4}" fill="transparent"/>
-      <text x="0" y="${y + 18}" font-size="12.5" fill="#1c2333">${r.s}</text>
+      <text x="0" y="${y + 18}" font-size="12.5" style="fill:var(--ink)">${r.s}</text>
       <rect class="hbar hl" x="${L}" y="${y + 4}" width="${w}" height="20" rx="6" fill="${STAGE_COLOR[r.s]}" style="animation-delay:${i * 60}ms"/>
-      <text x="${L + w + 8}" y="${y + 19}" font-size="12" fill="#7a8399">${r.n} 位 · ${money(r.amt)}</text></g>`;
+      <text x="${L + w + 8}" y="${y + 19}" font-size="12" style="fill:var(--muted)">${r.n} 位 · ${money(r.amt)}</text></g>`;
   });
   el.innerHTML = svg + '</svg>';
 }
@@ -318,7 +394,7 @@ function renderFollowups(list) {
   if (!items.length) { el.innerHTML = '<div class="nodata" style="grid-column:1/-1;height:80px">暂无跟进中的客户</div>'; return; }
   el.innerHTML = items.map(r => {
     const d = diffDays(today(), r.lastVisit);
-    const c = d >= 30 ? '#ef4444' : d >= STALE_DAYS ? '#f59e0b' : '#4f6df5';
+    const c = d >= 30 ? '#ef4444' : d >= STALE_DAYS ? '#f59e0b' : 'var(--brand-text)';
     const txt = d <= 0 ? '今天拜访过' : `${d} 天前`;
     return `<div class="fu" style="--c:${c}" data-edit="${esc(r.id)}"><div class="a"><span>${esc(r.company)}</span><span class="tag">${txt}</span></div><div class="b">最新 ${esc(r.lastVisit)} · 共 ${num(r.visits)} 次 · ${esc(r.stage)} · ${money(num(r.amount))}</div><button class="mini" data-visit="${esc(r.id)}">＋拜访</button></div>`;
   }).join('');
@@ -821,6 +897,27 @@ function refreshSyncDialog() {
 }
 
 function initSync(joined) {
+  const swatches = $('#swatches');
+  swatches.innerHTML = PRESETS.map(p =>
+    `<button type="button" class="swatch" data-id="${p.id}" aria-pressed="false"><i style="background:${p.dark ? `linear-gradient(135deg,#0e111a 50%,${p.brand} 50%)` : `linear-gradient(135deg,${p.brand},${p.brand2})`}"></i>${p.name}</button>`).join('');
+  const refreshThemeUi = () => {
+    const t = resolveTheme(theme), cur = theme?.preset || (theme ? '' : 'default');
+    swatches.querySelectorAll('.swatch').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.id === cur)));
+    $('#themeColor').value = t ? t.brand : PRESETS[0].brand;
+    $('#themeDark').checked = !!t?.dark;
+    $('#themeNote').textContent = t?.adjusted
+      ? '主色较浅或较深，文字与链接颜色已自动调整以保证可读。'
+      : '配色只保存在当前浏览器，刷新后保持；文字颜色会自动调整以保证可读。';
+  };
+  const setTheme = next => { theme = next; saveTheme(theme); applyTheme(theme); refreshThemeUi(); render(); };
+  $('#btnTheme').onclick = () => { refreshThemeUi(); $('#dlgTheme').showModal(); };
+  swatches.addEventListener('click', e => {
+    const b = e.target.closest('.swatch');
+    if (b) setTheme(b.dataset.id === 'default' ? null : { preset: b.dataset.id });
+  });
+  $('#themeColor').addEventListener('input', e => setTheme({ custom: e.target.value.toLowerCase(), dark: $('#themeDark').checked }));
+  $('#themeDark').addEventListener('change', e => setTheme({ custom: $('#themeColor').value.toLowerCase(), dark: e.target.checked }));
+  $('#btnThemeReset').onclick = () => setTheme(null);
   $('#btnSync').onclick = () => { refreshSyncDialog(); $('#dlgSync').showModal(); };
   $('#btnSyncCancel').onclick = () => $('#dlgSync').close();
   $('#btnSyncNow').onclick = () => { syncCfg.lastPush = 0; syncCfg.since = 0; syncNow(); };
@@ -840,7 +937,12 @@ function initSync(joined) {
   window.addEventListener('online', () => syncNow());
   window.addEventListener('offline', () => syncCfg && setSync('offline', '当前离线，联网后将自动同步'));
   document.addEventListener('visibilitychange', () => { if (!document.hidden) syncNow(); });
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+  // Earlier versions registered a caching service worker; sw.js is now a self-removing stub, so
+  // nudge any existing registration to fetch it and drop stale caches without a manual clear.
+  if (location.protocol.startsWith('http')) {
+    navigator.serviceWorker?.getRegistrations().then(rs => rs.forEach(r => r.update().catch(() => {}))).catch(() => {});
+    window.caches?.keys().then(keys => keys.forEach(k => caches.delete(k))).catch(() => {});
+  }
   if (joined && confirmJoin(joined)) { enableSync(joined).then(() => toast('已通过配对链接开启同步')); }
   else if (syncCfg) { setSync('syncing'); startPolling(); syncNow(); }
   else setSync('off');
