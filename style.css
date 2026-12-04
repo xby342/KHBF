@@ -155,3 +155,13 @@ dialog.small{width:min(440px,94vw)}
   .card{padding:14px}.kpi .v{font-size:24px}
   .filters select,.filters input{min-width:0;flex:1 1 130px}
 }
+
+.mini{border:1px solid var(--line);background:#fff;color:var(--brand);border-radius:7px;padding:2px 9px;font-size:12px;cursor:pointer;white-space:nowrap;transition:.15s}
+.mini:hover{background:var(--brand);color:#fff;border-color:var(--brand)}
+.fu{position:relative}
+.fu .mini{position:absolute;right:10px;bottom:9px}
+.form-tip{margin-top:10px;font-size:12px;color:var(--muted)}
+.toast{display:flex;align-items:center;gap:12px}
+.toast button{border:0;background:transparent;color:#9db0ff;cursor:pointer;font-weight:600;padding:0}
+.toast button:hover{text-decoration:underline}
+.toast[hidden]{display:none}

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>销售客户拜访看板</title>
+<title>客户拜访看板</title>
 <link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">
 <link rel="icon" href="icon.svg">
 <meta name="theme-color" content="#4f6df5">
@@ -14,8 +14,8 @@
   <div class="brand">
     <div class="logo">访</div>
     <div>
-      <h1>销售客户拜访看板</h1>
-      <p>记录每一次拜访，实时洞察客户推进情况</p>
+      <h1>客户拜访看板</h1>
+      <p>记录每一位客户，自动累计拜访次数</p>
     </div>
   </div>
   <div class="actions">
@@ -24,24 +24,23 @@
     <button class="btn" id="btnImport">导入</button>
     <button class="btn" id="btnExport">导出 / 分享</button>
     <button class="btn danger" id="btnClear">清空</button>
-    <button class="btn primary" id="btnAdd">＋ 新增拜访记录</button>
+    <button class="btn primary" id="btnAdd">＋ 新增客户</button>
     <input type="file" id="fileInput" accept=".csv,.json" hidden>
   </div>
 </header>
 
 <main>
   <section class="filters card">
-    <div class="seg" id="rangeSeg">
+    <div class="seg" id="rangeSeg" title="按最新拜访时间筛选">
       <button data-v="7">近7天</button>
       <button data-v="30" class="on">近30天</button>
       <button data-v="90">近90天</button>
       <button data-v="365">近1年</button>
       <button data-v="all">全部</button>
     </div>
-    <select id="fOwner"><option value="">全部销售</option></select>
     <select id="fStage"><option value="">全部阶段</option></select>
-    <select id="fType"><option value="">全部拜访方式</option></select>
-    <input id="fQuery" type="search" placeholder="搜索客户 / 联系人 / 备注…">
+    <select id="fSource"><option value="">全部认识途径</option></select>
+    <input id="fQuery" type="search" placeholder="搜索客户 / 联系人 / 途径 / 备注…">
     <button class="btn ghost" id="btnReset">重置筛选</button>
   </section>
 
@@ -50,10 +49,11 @@
   <section class="grid">
     <div class="card span2">
       <div class="card-h">
-        <h2>拜访趋势</h2>
+        <h2>趋势</h2>
         <div class="ctrls">
           <div class="seg small" id="metricSeg">
-            <button data-v="count" class="on">拜访次数</button>
+            <button data-v="new" class="on">新增客户</button>
+            <button data-v="last">最新拜访</button>
             <button data-v="amount">预计金额</button>
           </div>
           <div class="seg small" id="granSeg">
@@ -64,79 +64,82 @@
           </div>
         </div>
       </div>
+      <div class="hint" id="trendHint" style="margin:-4px 0 6px"></div>
       <div id="chartTrend" class="chart"></div>
     </div>
 
     <div class="card">
-      <div class="card-h"><h2>拜访方式占比</h2><span class="hint">点击筛选</span></div>
-      <div id="chartType" class="chart"></div>
+      <div class="card-h"><h2>认识途径占比</h2><span class="hint">点击筛选</span></div>
+      <div id="chartSource" class="chart"></div>
     </div>
 
     <div class="card">
-      <div class="card-h"><h2>客户阶段分布</h2><span class="hint">按客户最新阶段 · 点击筛选</span></div>
+      <div class="card-h"><h2>客户阶段分布</h2><span class="hint">点击筛选</span></div>
       <div id="chartStage" class="chart"></div>
     </div>
 
     <div class="card">
-      <div class="card-h"><h2>行业分布</h2><span class="hint">拜访次数 / 预计金额</span></div>
+      <div class="card-h"><h2>行业分布</h2><span class="hint">客户数 / 预计金额</span></div>
       <div id="chartIndustry" class="chart"></div>
     </div>
 
     <div class="card">
-      <div class="card-h"><h2>销售排行</h2><span class="hint">点击筛选</span></div>
-      <div id="chartOwner" class="chart"></div>
+      <div class="card-h"><h2>拜访次数分布</h2><span class="hint">每位客户已拜访几次</span></div>
+      <div id="chartVisits" class="chart"></div>
     </div>
 
     <div class="card span2">
-      <div class="card-h"><h2>待跟进提醒</h2><span class="hint">各客户最近一次拜访的下次跟进日期</span></div>
+      <div class="card-h"><h2>久未拜访提醒</h2><span class="hint">跟进中的客户，按最新拜访时间从早到晚</span></div>
       <div id="followups" class="followups"></div>
     </div>
   </section>
 
   <section class="card">
     <div class="card-h">
-      <h2>拜访记录 <span class="count" id="rowCount"></span></h2>
-      <span class="hint">点击表头排序 · 点击行编辑</span>
+      <h2>客户列表 <span class="count" id="rowCount"></span></h2>
+      <span class="hint">点击表头排序 · 点击行编辑 · 「＋拜访」一键记录再次拜访</span>
     </div>
     <div class="table-wrap">
       <table id="table">
         <thead>
           <tr>
-            <th data-k="date">拜访日期</th>
             <th data-k="company">客户公司</th>
             <th data-k="contact">联系人</th>
             <th data-k="industry">行业</th>
-            <th data-k="type">方式</th>
+            <th data-k="source">认识途径</th>
             <th data-k="stage">阶段</th>
             <th data-k="amount" class="r">预计金额(万)</th>
-            <th data-k="nextDate">下次跟进</th>
-            <th data-k="owner">销售</th>
+            <th data-k="firstVisit">初次拜访</th>
+            <th data-k="lastVisit">最新拜访</th>
+            <th data-k="visits" class="r">拜访次数</th>
             <th>备注</th>
+            <th></th>
           </tr>
         </thead>
         <tbody></tbody>
       </table>
-      <div class="empty" id="empty" hidden>暂无符合条件的记录，点击右上角「新增拜访记录」或「载入示例数据」开始。</div>
+      <div class="empty" id="empty" hidden>暂无符合条件的客户，点击右上角「新增客户」或「载入示例数据」开始。</div>
     </div>
   </section>
 </main>
 
 <dialog id="dlg">
   <form method="dialog" id="form">
-    <h3 id="dlgTitle">新增拜访记录</h3>
+    <h3 id="dlgTitle">新增客户</h3>
     <div class="fields">
-      <label>拜访日期<input type="date" name="date" required></label>
-      <label>销售人员<input name="owner" list="ownerList" required placeholder="如：张伟"></label>
-      <label>客户公司<input name="company" list="companyList" required placeholder="如：华创科技"></label>
+      <label class="full">客户公司<input name="company" list="companyList" required placeholder="如：华创科技"></label>
       <label>联系人<input name="contact" placeholder="如：王总监"></label>
       <label>所属行业<input name="industry" list="industryList" placeholder="如：制造业"></label>
-      <label>拜访方式<select name="type"></select></label>
+      <label>认识途径<select name="source"></select></label>
+      <label id="sourceNoteWrap" hidden>其他途径说明<input name="sourceNote" maxlength="100" placeholder="如：张总转介绍"></label>
       <label>客户阶段<select name="stage"></select></label>
       <label>预计金额（万元）<input type="number" name="amount" min="0" step="0.1" value="0"></label>
-      <label>下次跟进日期<input type="date" name="nextDate"></label>
-      <label class="full">拜访纪要<textarea name="notes" rows="3" placeholder="沟通要点、客户诉求、待办事项…"></textarea></label>
+      <label>初次拜访时间<input type="date" name="firstVisit" required></label>
+      <label>最新拜访时间<input type="date" name="lastVisit" required></label>
+      <label>拜访次数（自动累计）<input type="number" name="visits" min="1" step="1" value="1"></label>
+      <label class="full">备注 / 沟通要点<textarea name="notes" rows="3" placeholder="客户诉求、待办事项…"></textarea></label>
     </div>
-    <datalist id="ownerList"></datalist>
+    <div class="form-tip" id="visitTip">修改「最新拜访时间」会自动把拜访次数 +1，也可手动校正次数。</div>
     <datalist id="companyList"></datalist>
     <datalist id="industryList"></datalist>
     <div class="dlg-actions">
@@ -154,7 +157,7 @@
     <div class="opt-group">
       <div class="opt-title">导出范围</div>
       <label class="opt"><input type="radio" name="scope" value="filtered" checked><span>当前筛选结果 <em id="cntFiltered"></em></span></label>
-      <label class="opt"><input type="radio" name="scope" value="all"><span>全部记录 <em id="cntAll"></em></span></label>
+      <label class="opt"><input type="radio" name="scope" value="all"><span>全部客户 <em id="cntAll"></em></span></label>
     </div>
     <div class="opt-group">
       <div class="opt-title">导出格式</div>
@@ -176,7 +179,7 @@
     <h3>多端同步</h3>
     <p class="sync-desc">在每台设备上填写相同的「同步空间」和「密钥」，记录会自动合并同步。首次使用的空间名会自动创建，请自行设置密钥并妥善保管。</p>
     <div class="fields one">
-      <label>同步空间名<input name="space" placeholder="如：sales-team（3-40位字母/数字/_/-）" autocomplete="off" required pattern="[A-Za-z0-9_\-]{3,40}"></label>
+      <label>同步空间名<input name="space" placeholder="如：my-visits（3-40位字母/数字/_/-）" autocomplete="off" required pattern="[A-Za-z0-9_\-]{3,40}"></label>
       <label>密钥<input name="key" type="password" placeholder="至少 6 位" autocomplete="off" required minlength="6"></label>
     </div>
     <div class="sync-status" id="syncStatus"></div>
@@ -192,7 +195,7 @@
 </dialog>
 
 <div id="tip" class="tip" hidden></div>
-<div id="toast" class="toast" hidden></div>
+<div id="toast" class="toast" hidden><span id="toastMsg"></span><button id="toastUndo" hidden>撤销</button></div>
 <script src="app.js"></script>
 </body>
 </html>

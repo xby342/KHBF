@@ -1,16 +1,18 @@
 (() => {
 'use strict';
 
-const STORE = 'visit-tracker.records.v1';
+const STORE = 'visit-tracker.customers.v2';
+const LEGACY_STORE = 'visit-tracker.records.v1';
 const SYNC_KEY = STORE + '.sync';
 const STAGES = ['初步接触', '需求确认', '方案报价', '商务谈判', '赢单', '流失'];
 const STAGE_COLOR = {
   '初步接触': '#8b9dc3', '需求确认': '#4f9cf5', '方案报价': '#7c5cff',
   '商务谈判': '#f59e0b', '赢单': '#16a34a', '流失': '#ef4444'
 };
-const TYPES = ['上门拜访', '电话沟通', '视频会议', '商务宴请', '展会/活动'];
-const TYPE_COLOR = ['#4f6df5', '#22c1c3', '#7c5cff', '#f59e0b', '#ec4899'];
+const SOURCES = ['陌生拜访', '电话/线上开发', '展会/活动', '老客户复购', '其他'];
+const SOURCE_COLOR = { '陌生拜访': '#4f6df5', '电话/线上开发': '#22c1c3', '展会/活动': '#7c5cff', '老客户复购': '#f59e0b', '其他': '#ec4899', '未填写': '#b6bdd0' };
 const CLOSED = ['赢单', '流失'];
+const STALE_DAYS = 14;
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -23,34 +25,60 @@ const today = () => ymd(new Date());
 const diffDays = (a, b) => Math.round((parse(a) - parse(b)) / 864e5);
 const num = v => (Number.isFinite(+v) ? +v : 0);
 const money = v => (v >= 1000 ? (v / 1000).toFixed(2).replace(/\.?0+$/, '') + '千万' : (Math.round(v * 10) / 10) + '万');
+const sourceLabel = r => (r.source === '其他' && r.sourceNote ? `其他：${r.sourceNote}` : r.source || '');
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
-let records = load();
-let tombstones = loadJson(STORE + '.tomb', []);
-let syncCfg = loadJson(SYNC_KEY, null);
-const syncState = { status: 'off', last: 0, msg: '' };
-let syncing = false, syncAgain = false, syncTimer = null, pushTimer = null;
-const filters = { range: '30', owner: '', stage: '', type: '', q: '' };
-let sort = { k: 'date', dir: -1 };
-let metric = 'count';
-let gran = 'auto';
-let editingId = null;
-
-function load() {
-  try { return JSON.parse(localStorage.getItem(STORE)) || []; } catch { return []; }
-}
 function loadJson(k, d) {
   try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; }
 }
+
+let tombstones = loadJson(STORE + '.tomb', []);
+let records = loadRecords();
+let syncCfg = loadJson(SYNC_KEY, null);
+const syncState = { status: 'off', last: 0, msg: '' };
+let syncing = false, syncAgain = false, syncTimer = null, pushTimer = null;
+const filters = { range: '30', stage: '', source: '', q: '' };
+let sort = { k: 'lastVisit', dir: -1 };
+let metric = 'new';
+let gran = 'auto';
+let editingId = null;
+let formCtx = { isNew: true, origLast: '', origVisits: 1, visitsManual: false, lastTouched: false };
+
 function persist() {
   localStorage.setItem(STORE, JSON.stringify(records));
   localStorage.setItem(STORE + '.tomb', JSON.stringify(tombstones));
 }
 function save() { persist(); scheduleSync(); }
 const tombstone = id => tombstones.push({ id, deleted: true, updatedAt: Date.now() });
-const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+function aggregateLegacy(rows) {
+  const groups = new Map();
+  rows.filter(r => r.company && r.date).forEach(r => (groups.get(r.company) || groups.set(r.company, []).get(r.company)).push(r));
+  const now = Date.now();
+  return [...groups.values()].map(list => {
+    list.sort((a, b) => a.date.localeCompare(b.date));
+    const last = list[list.length - 1];
+    return {
+      id: uid(), updatedAt: now, company: last.company, contact: last.contact || '', industry: last.industry || '',
+      source: '', sourceNote: '', stage: STAGES.includes(last.stage) ? last.stage : STAGES[0], amount: num(last.amount),
+      firstVisit: list[0].date, lastVisit: last.date, visits: list.length, notes: last.notes || ''
+    };
+  });
+}
+
+function loadRecords() {
+  const cur = loadJson(STORE, null);
+  if (cur) return cur;
+  const legacy = loadJson(LEGACY_STORE, []);
+  if (!legacy.length) return [];
+  const migrated = aggregateLegacy(legacy);
+  legacy.forEach(r => tombstones.push({ id: r.id, deleted: true, updatedAt: Date.now() }));
+  localStorage.setItem(STORE, JSON.stringify(migrated));
+  localStorage.setItem(STORE + '.tomb', JSON.stringify(tombstones));
+  return migrated;
+}
 
 function sampleData() {
-  const owners = ['张伟', '李娜', '王磊', '赵敏'];
   const companies = [
     ['华创科技', '互联网'], ['恒信制造', '制造业'], ['远航物流', '物流'], ['明德教育', '教育'],
     ['安泰医疗', '医疗'], ['天成地产', '房地产'], ['瑞丰金融', '金融'], ['蓝海零售', '零售'],
@@ -59,31 +87,26 @@ function sampleData() {
   ];
   const contacts = ['王总监', '李经理', '陈总', '刘主任', '周总', '吴经理', '郑总监', '孙总'];
   const notes = ['确认了采购预算和时间表', '客户对报价有疑虑，需要调整方案', '介绍了产品核心功能，反馈积极', '需要引入技术负责人参与评审', '竞品也在接触，需加快节奏', '已发送合同草案，等待法务审核', '参观了现场，了解了业务流程', '约定下周安排产品演示'];
+  const referrals = ['张总转介绍', '李经理朋友推荐', '行业协会介绍', '老客户王总转介绍'];
+  const stageByVisits = v => [0, 0, 1, 2, 3, 3, 4][Math.min(v, 6)];
   let seed = 20260101;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const pick = a => a[Math.floor(rnd() * a.length)];
-  const out = [];
   const t = new Date();
-  companies.forEach(([company, industry], ci) => {
-    const owner = owners[ci % owners.length];
-    const visits = 2 + Math.floor(rnd() * 5);
-    const amount = Math.round((10 + rnd() * 190) * 10) / 10;
-    const startAgo = 85 - Math.floor(rnd() * 30);
-    const finalStage = [0, 1, 1, 2, 2, 3, 3, 4, 4, 5][Math.floor(rnd() * 10)];
-    for (let i = 0; i < visits; i++) {
-      const ago = Math.max(0, Math.round(startAgo - (startAgo / visits) * i - rnd() * 6));
-      const stageIdx = i === visits - 1 ? finalStage : Math.min(finalStage, Math.floor((i / visits) * 4));
-      const date = ymd(addDays(t, -ago));
-      const stage = STAGES[stageIdx > 3 && i < visits - 1 ? 3 : stageIdx];
-      out.push({
-        id: uid(), updatedAt: Date.now(), sample: true, date, owner, company, industry, contact: pick(contacts),
-        type: pick(TYPES), stage, amount: Math.round(amount * (0.6 + i * 0.1) * 10) / 10,
-        nextDate: CLOSED.includes(stage) ? '' : ymd(addDays(parse(date), 5 + Math.floor(rnd() * 14))),
-        notes: pick(notes)
-      });
-    }
+  return companies.map(([company, industry]) => {
+    const visits = 1 + Math.floor(rnd() * 7);
+    const firstAgo = 10 + Math.floor(rnd() * 100);
+    const lastAgo = visits === 1 ? firstAgo : Math.floor(rnd() * Math.min(firstAgo, 45));
+    let stage = STAGES[stageByVisits(visits)];
+    if (rnd() < 0.15 && visits > 2) stage = '流失';
+    const source = pick(SOURCES);
+    return {
+      id: uid(), updatedAt: Date.now(), sample: true, company, industry, contact: pick(contacts),
+      source, sourceNote: source === '其他' ? pick(referrals) : '', stage,
+      amount: Math.round((10 + rnd() * 190) * 10) / 10,
+      firstVisit: ymd(addDays(t, -firstAgo)), lastVisit: ymd(addDays(t, -lastAgo)), visits, notes: pick(notes)
+    };
   });
-  return out;
 }
 
 function inRange(date) {
@@ -93,21 +116,14 @@ function inRange(date) {
 }
 
 function matches(r, skip = {}) {
-  if (!inRange(r.date)) return false;
-  if (!skip.owner && filters.owner && r.owner !== filters.owner) return false;
+  if (!skip.range && !inRange(r.lastVisit)) return false;
   if (!skip.stage && filters.stage && r.stage !== filters.stage) return false;
-  if (!skip.type && filters.type && r.type !== filters.type) return false;
+  if (!skip.source && filters.source && (r.source || '未填写') !== filters.source) return false;
   if (filters.q) {
     const q = filters.q.toLowerCase();
-    if (![r.company, r.contact, r.notes, r.owner, r.industry].some(x => (x || '').toLowerCase().includes(q))) return false;
+    if (![r.company, r.contact, r.notes, r.industry, r.source, r.sourceNote].some(x => (x || '').toLowerCase().includes(q))) return false;
   }
   return true;
-}
-
-function latestPerCustomer(list) {
-  const m = new Map();
-  [...list].sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id)).forEach(r => m.set(r.company, r));
-  return [...m.values()];
 }
 
 function groupBy(list, key) {
@@ -116,49 +132,50 @@ function groupBy(list, key) {
   return m;
 }
 
-function tooltip(html) { return `data-tip="${esc(html)}"`; }
+const tooltip = html => `data-tip="${esc(html)}"`;
 
 function render() {
   const list = records.filter(r => matches(r));
   renderKpis(list);
-  renderTrend(list);
-  renderType(records.filter(r => matches(r, { type: 1 })));
+  renderTrend(records.filter(r => matches(r, { range: 1 })));
+  renderSource(records.filter(r => matches(r, { source: 1 })));
   renderStage(records.filter(r => matches(r, { stage: 1 })));
   renderIndustry(list);
-  renderOwner(records.filter(r => matches(r, { owner: 1 })));
+  renderVisits(list);
   renderFollowups(list);
   renderTable(list);
   syncOptions();
 }
 
-function renderKpis(list) {
-  const customers = latestPerCustomer(list);
-  const open = customers.filter(r => !CLOSED.includes(r.stage));
-  const won = customers.filter(r => r.stage === '赢单');
-  const lost = customers.filter(r => r.stage === '流失');
-  const winRate = won.length + lost.length ? Math.round(won.length / (won.length + lost.length) * 100) : null;
-  const pipeline = open.reduce((s, r) => s + num(r.amount), 0);
-  const wonAmt = won.reduce((s, r) => s + num(r.amount), 0);
-  const due = open.filter(r => r.nextDate && r.nextDate <= ymd(addDays(new Date(), 7)));
-  const overdue = open.filter(r => r.nextDate && r.nextDate < today());
+function windowRange(offsetPeriods) {
+  const n = +filters.range;
+  return [ymd(addDays(new Date(), -(n * (offsetPeriods + 1) - 1))), ymd(addDays(new Date(), -(n * offsetPeriods)))];
+}
 
-  let delta = '';
+function renderKpis(list) {
+  const open = list.filter(r => !CLOSED.includes(r.stage));
+  const won = list.filter(r => r.stage === '赢单');
+  const lost = list.filter(r => r.stage === '流失');
+  const winRate = won.length + lost.length ? Math.round(won.length / (won.length + lost.length) * 100) : null;
+  const totalVisits = list.reduce((s, r) => s + num(r.visits), 0);
+  const stale = open.filter(r => diffDays(today(), r.lastVisit) >= STALE_DAYS).sort((a, b) => a.lastVisit.localeCompare(b.lastVisit));
+
+  let sub1 = `${open.length} 位跟进中`;
   if (filters.range !== 'all') {
-    const n = +filters.range;
-    const ps = ymd(addDays(new Date(), -(2 * n - 1))), pe = ymd(addDays(new Date(), -n));
-    const prev = records.filter(r => r.date >= ps && r.date <= pe && matches({ ...r, date: today() }));
-    if (prev.length) {
-      const d = Math.round((list.length - prev.length) / prev.length * 100);
-      delta = `<span class="${d >= 0 ? 'up' : 'down'}">${d >= 0 ? '▲' : '▼'} ${Math.abs(d)}%</span> 较上一周期`;
-    }
+    const base = records.filter(r => matches(r, { range: 1 }));
+    const [s, e] = windowRange(0), [ps, pe] = windowRange(1);
+    const cur = base.filter(r => r.firstVisit >= s && r.firstVisit <= e).length;
+    const prev = base.filter(r => r.firstVisit >= ps && r.firstVisit <= pe).length;
+    sub1 = `本期新增 ${cur} 位`;
+    if (prev) { const d = Math.round((cur - prev) / prev * 100); sub1 += ` <span class="${d >= 0 ? 'up' : 'down'}">${d >= 0 ? '▲' : '▼'} ${Math.abs(d)}%</span>`; }
   }
   const cards = [
-    ['拜访次数', list.length, '次', delta || `${new Set(list.map(r => r.owner)).size} 位销售参与`, '#4f6df5'],
-    ['覆盖客户', customers.length, '家', `平均每家 ${customers.length ? (list.length / customers.length).toFixed(1) : 0} 次`, '#22c1c3'],
-    ['跟进中商机', money(pipeline), '', `${open.length} 家客户在推进`, '#7c5cff'],
-    ['赢单金额', money(wonAmt), '', `${won.length} 家已成交`, '#16a34a'],
+    ['客户数', list.length, '位', sub1, '#4f6df5'],
+    ['累计拜访次数', totalVisits, '次', `平均每位 ${list.length ? (totalVisits / list.length).toFixed(1) : 0} 次`, '#22c1c3'],
+    ['跟进中商机', money(open.reduce((s, r) => s + num(r.amount), 0)), '', `${open.length} 位客户在推进`, '#7c5cff'],
+    ['赢单金额', money(won.reduce((s, r) => s + num(r.amount), 0)), '', `${won.length} 位已成交`, '#16a34a'],
     ['赢单率', winRate === null ? '--' : winRate, winRate === null ? '' : '%', `赢 ${won.length} / 流失 ${lost.length}`, '#f59e0b'],
-    ['7天内待跟进', due.length, '家', overdue.length ? `<span class="down">其中 ${overdue.length} 家已逾期</span>` : '暂无逾期', overdue.length ? '#ef4444' : '#8b9dc3']
+    [`超${STALE_DAYS}天未拜访`, stale.length, '位', stale.length ? `<span class="down">最久 ${diffDays(today(), stale[0].lastVisit)} 天未拜访</span>` : '都在及时跟进', stale.length ? '#ef4444' : '#8b9dc3']
   ];
   $('#kpis').innerHTML = cards.map(([l, v, u, s, c]) =>
     `<div class="kpi" style="--c:${c}"><div class="l">${l}</div><div class="v">${v}<small>${u}</small></div><div class="s">${s}</div></div>`).join('');
@@ -167,35 +184,35 @@ function renderKpis(list) {
 function bucketKey(dateStr, g) {
   const d = parse(dateStr);
   if (g === 'month') return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
-  if (g === 'week') { const w = addDays(d, -((d.getDay() + 6) % 7)); return ymd(w); }
+  if (g === 'week') return ymd(addDays(d, -((d.getDay() + 6) % 7)));
   return dateStr;
 }
 
 function renderTrend(list) {
   const el = $('#chartTrend');
-  if (!list.length) { el.innerHTML = '<div class="nodata">暂无数据</div>'; return; }
-  const dates = list.map(r => r.date).sort();
-  const start = filters.range === 'all' ? dates[0] : ymd(addDays(new Date(), -(+filters.range - 1)));
-  const end = filters.range === 'all' ? today() : today();
+  const dateOf = r => (metric === 'last' ? r.lastVisit : r.firstVisit);
+  const valueOf = r => (metric === 'amount' ? num(r.amount) : 1);
+  $('#trendHint').textContent = { new: '按「初次拜访时间」统计每个时间段新认识的客户数', last: '按「最新拜访时间」统计每个时间段最后一次拜访的客户数', amount: '按「初次拜访时间」统计新增客户的预计金额' }[metric];
+  const end = today();
+  const start = filters.range === 'all'
+    ? ([...list.map(dateOf)].sort()[0] || end)
+    : ymd(addDays(new Date(), -(+filters.range - 1)));
+  const inWin = list.filter(r => dateOf(r) >= start && dateOf(r) <= end);
+  if (!inWin.length) { el.innerHTML = '<div class="nodata">所选时间段内暂无数据</div>'; return; }
   const span = diffDays(end, start) + 1;
   const g = gran === 'auto' ? (span <= 45 ? 'day' : span <= 200 ? 'week' : 'month') : gran;
 
   const buckets = new Map();
-  let cur = parse(start);
-  const endD = parse(end);
-  while (cur <= endD) { buckets.set(bucketKey(ymd(cur), g), { count: 0, amount: 0 }); cur = addDays(cur, 1); }
-  list.forEach(r => {
-    const b = buckets.get(bucketKey(r.date, g));
-    if (b) { b.count++; b.amount += num(r.amount); }
-  });
+  for (let cur = parse(start), endD = parse(end); cur <= endD; cur = addDays(cur, 1)) buckets.set(bucketKey(ymd(cur), g), 0);
+  inWin.forEach(r => { const k = bucketKey(dateOf(r), g); buckets.set(k, (buckets.get(k) || 0) + valueOf(r)); });
   const data = [...buckets.entries()];
-  const vals = data.map(([, b]) => b[metric]);
+  const vals = data.map(([, v]) => v);
   const max = niceMax(Math.max(...vals, 1));
   const W = 760, H = 270, L = 46, R = 12, T = 14, B = 34;
   const iw = W - L - R, ih = H - T - B;
   const bw = iw / data.length;
   const barW = Math.max(2, Math.min(34, bw * 0.68));
-  const label = metric === 'count' ? '次' : '万';
+  const unit = metric === 'amount' ? '万' : '位';
   const gName = { day: '日', week: '周', month: '月' }[g];
 
   let s = `<svg viewBox="0 0 ${W} ${H}"><g class="axis">`;
@@ -206,21 +223,19 @@ function renderTrend(list) {
   const every = Math.ceil(data.length / 12);
   data.forEach(([k], i) => {
     if (i % every) return;
-    const x = L + bw * i + bw / 2;
     const txt = g === 'month' ? k.slice(2) : k.slice(5);
-    s += `<text x="${x}" y="${H - 12}" text-anchor="middle">${g === 'week' ? txt + '起' : txt}</text>`;
+    s += `<text x="${L + bw * i + bw / 2}" y="${H - 12}" text-anchor="middle">${g === 'week' ? txt + '起' : txt}</text>`;
   });
   s += '</g>';
-  data.forEach(([k, b], i) => {
-    const v = b[metric];
+  data.forEach(([k, v], i) => {
     const h = (v / max) * ih;
     const x = L + bw * i + (bw - barW) / 2;
-    const tip = `${g === 'week' ? k + ' 起的一周' : k}\n拜访 ${b.count} 次\n预计金额 ${Math.round(b.amount * 10) / 10} 万`;
+    const tip = `${g === 'week' ? k + ' 起的一周' : k}\n${metric === 'amount' ? '预计金额 ' + Math.round(v * 10) / 10 + ' 万' : v + ' 位客户'}`;
     s += `<rect class="bar" ${tooltip(tip)} x="${x}" y="${T + ih - h}" width="${barW}" height="${Math.max(h, v ? 2 : 0)}" rx="${Math.min(4, barW / 2)}" fill="url(#gt)" style="animation-delay:${Math.min(i * 12, 400)}ms"/>`;
   });
   const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
   const ay = T + ih - (avg / max) * ih;
-  s += `<line x1="${L}" x2="${W - R}" y1="${ay}" y2="${ay}" stroke="#f59e0b" stroke-dasharray="5 4"/><text x="${W - R}" y="${ay - 5}" text-anchor="end" font-size="11" fill="#f59e0b">每${gName}平均 ${avg.toFixed(1)}${label}</text>`;
+  s += `<line x1="${L}" x2="${W - R}" y1="${ay}" y2="${ay}" stroke="#f59e0b" stroke-dasharray="5 4"/><text x="${W - R}" y="${ay - 5}" text-anchor="end" font-size="11" fill="#f59e0b">每${gName}平均 ${avg.toFixed(1)}${unit}</text>`;
   s += `<defs><linearGradient id="gt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7c5cff"/><stop offset="1" stop-color="#4f6df5"/></linearGradient></defs></svg>`;
   el.innerHTML = s;
 }
@@ -232,29 +247,33 @@ function niceMax(v) {
 }
 function fmtAxis(v) { return v >= 1000 ? (v / 1000) + 'k' : (Math.round(v * 10) / 10).toString(); }
 
-function renderType(list) {
-  const el = $('#chartType');
-  const counts = TYPES.map((t, i) => ({ name: t, v: list.filter(r => r.type === t).length, c: TYPE_COLOR[i] })).filter(x => x.v);
+function renderSource(list) {
+  const el = $('#chartSource');
+  const counts = [...SOURCES, '未填写'].map(name => {
+    const rs = list.filter(r => (r.source || '未填写') === name);
+    const notes = name === '其他' ? [...new Set(rs.map(r => r.sourceNote).filter(Boolean))] : [];
+    return { name, v: rs.length, c: SOURCE_COLOR[name], notes };
+  }).filter(x => x.v);
   const total = counts.reduce((s, x) => s + x.v, 0);
   if (!total) { el.innerHTML = '<div class="nodata">暂无数据</div>'; return; }
   const R = 60, C = 2 * Math.PI * R;
   let off = 0, arcs = '';
   counts.forEach((x, i) => {
     const len = (x.v / total) * C;
-    const dim = filters.type && filters.type !== x.name;
-    arcs += `<circle class="seg-arc" data-filter="type" data-val="${esc(x.name)}" ${tooltip(`${x.name}\n${x.v} 次 · ${Math.round(x.v / total * 100)}%`)} cx="90" cy="90" r="${R}" fill="none" stroke="${x.c}" stroke-width="26" stroke-dasharray="${len - 1.5} ${C - len + 1.5}" stroke-dashoffset="${-off}" transform="rotate(-90 90 90)" opacity="${dim ? .25 : 1}" style="animation-delay:${i * 80}ms"/>`;
+    const dim = filters.source && filters.source !== x.name;
+    const extra = x.notes.length ? '\n' + x.notes.slice(0, 5).join('\n') + (x.notes.length > 5 ? '\n…' : '') : '';
+    arcs += `<circle class="seg-arc" data-filter="source" data-val="${esc(x.name)}" ${tooltip(`${x.name}\n${x.v} 位 · ${Math.round(x.v / total * 100)}%${extra}`)} cx="90" cy="90" r="${R}" fill="none" stroke="${x.c}" stroke-width="26" stroke-dasharray="${Math.max(len - 1.5, 0.5)} ${C - len + 1.5}" stroke-dashoffset="${-off}" transform="rotate(-90 90 90)" opacity="${dim ? .25 : 1}" style="animation-delay:${i * 80}ms"/>`;
     off += len;
   });
-  el.innerHTML = `<div class="donut-wrap"><svg viewBox="0 0 180 180">${arcs}<text x="90" y="88" text-anchor="middle" font-size="26" font-weight="700" fill="#1c2333">${total}</text><text x="90" y="106" text-anchor="middle" font-size="11" fill="#7a8399">次拜访</text></svg>
-  <div class="legend">${counts.map(x => `<div data-filter="type" data-val="${esc(x.name)}" class="${filters.type && filters.type !== x.name ? 'dim' : ''}"><i style="background:${x.c}"></i>${x.name}<b>${x.v}</b></div>`).join('')}</div></div>`;
+  el.innerHTML = `<div class="donut-wrap"><svg viewBox="0 0 180 180">${arcs}<text x="90" y="88" text-anchor="middle" font-size="26" font-weight="700" fill="#1c2333">${total}</text><text x="90" y="106" text-anchor="middle" font-size="11" fill="#7a8399">位客户</text></svg>
+  <div class="legend">${counts.map(x => `<div data-filter="source" data-val="${esc(x.name)}" class="${filters.source && filters.source !== x.name ? 'dim' : ''}"><i style="background:${x.c}"></i>${esc(x.name)}<b>${x.v}</b></div>`).join('')}</div></div>`;
 }
 
 function renderStage(list) {
   const el = $('#chartStage');
-  const customers = latestPerCustomer(list);
-  if (!customers.length) { el.innerHTML = '<div class="nodata">暂无数据</div>'; return; }
+  if (!list.length) { el.innerHTML = '<div class="nodata">暂无数据</div>'; return; }
   const rows = STAGES.map(s => {
-    const cs = customers.filter(r => r.stage === s);
+    const cs = list.filter(r => r.stage === s);
     return { s, n: cs.length, amt: cs.reduce((a, r) => a + num(r.amount), 0) };
   });
   const max = Math.max(...rows.map(r => r.n), 1);
@@ -264,58 +283,60 @@ function renderStage(list) {
     const y = i * rowH + 4;
     const w = Math.max((r.n / max) * (W - L - R), r.n ? 4 : 0);
     const dim = filters.stage && filters.stage !== r.s;
-    svg += `<g class="click" data-filter="stage" data-val="${r.s}" opacity="${dim ? .3 : 1}" ${tooltip(`${r.s}\n${r.n} 家客户\n预计金额 ${Math.round(r.amt * 10) / 10} 万`)}>
+    svg += `<g class="click" data-filter="stage" data-val="${r.s}" opacity="${dim ? .3 : 1}" ${tooltip(`${r.s}\n${r.n} 位客户\n预计金额 ${Math.round(r.amt * 10) / 10} 万`)}>
       <rect x="0" y="${y - 2}" width="${W}" height="${rowH - 4}" fill="transparent"/>
       <text x="0" y="${y + 18}" font-size="12.5" fill="#1c2333">${r.s}</text>
       <rect class="hbar hl" x="${L}" y="${y + 4}" width="${w}" height="20" rx="6" fill="${STAGE_COLOR[r.s]}" style="animation-delay:${i * 60}ms"/>
-      <text x="${L + w + 8}" y="${y + 19}" font-size="12" fill="#7a8399">${r.n} 家 · ${money(r.amt)}</text></g>`;
+      <text x="${L + w + 8}" y="${y + 19}" font-size="12" fill="#7a8399">${r.n} 位 · ${money(r.amt)}</text></g>`;
   });
   el.innerHTML = svg + '</svg>';
 }
 
 function renderIndustry(list) {
   const el = $('#chartIndustry');
-  const g = [...groupBy(list, 'industry')].map(([k, rs]) => ({ k, n: rs.length, amt: latestPerCustomer(rs).reduce((s, r) => s + num(r.amount), 0) })).sort((a, b) => b.n - a.n).slice(0, 8);
+  const g = [...groupBy(list, 'industry')].map(([k, rs]) => ({ k, n: rs.length, amt: rs.reduce((s, r) => s + num(r.amount), 0) })).sort((a, b) => b.n - a.n).slice(0, 8);
   if (!g.length) { el.innerHTML = '<div class="nodata">暂无数据</div>'; return; }
   const max = Math.max(...g.map(x => x.n));
-  el.innerHTML = `<div class="rank">${g.map(x => `<div class="rank-row" style="cursor:default" ${tooltip(`${x.k}\n拜访 ${x.n} 次\n客户预计金额 ${Math.round(x.amt * 10) / 10} 万`)}><div class="n">${esc(x.k)}</div><div class="t"><span style="width:${x.n / max * 100}%"></span></div><div class="m">${x.n} 次 · ${money(x.amt)}</div></div>`).join('')}</div>`;
+  el.innerHTML = `<div class="rank">${g.map(x => `<div class="rank-row" style="cursor:default" ${tooltip(`${x.k}\n${x.n} 位客户\n预计金额 ${Math.round(x.amt * 10) / 10} 万`)}><div class="n">${esc(x.k)}</div><div class="t"><span style="width:${x.n / max * 100}%"></span></div><div class="m">${x.n} 位 · ${money(x.amt)}</div></div>`).join('')}</div>`;
 }
 
-function renderOwner(list) {
-  const el = $('#chartOwner');
-  const g = [...groupBy(list, 'owner')].map(([k, rs]) => {
-    const cs = latestPerCustomer(rs);
-    return { k, n: rs.length, cust: cs.length, won: cs.filter(r => r.stage === '赢单').reduce((s, r) => s + num(r.amount), 0) };
-  }).sort((a, b) => b.n - a.n);
-  if (!g.length) { el.innerHTML = '<div class="nodata">暂无数据</div>'; return; }
-  const max = Math.max(...g.map(x => x.n));
-  el.innerHTML = `<div class="rank">${g.map(x => `<div class="rank-row ${filters.owner && filters.owner !== x.k ? 'dim' : ''}" data-filter="owner" data-val="${esc(x.k)}" ${tooltip(`${x.k}\n拜访 ${x.n} 次 · ${x.cust} 家客户\n赢单 ${Math.round(x.won * 10) / 10} 万`)}><div class="n">${esc(x.k)}</div><div class="t"><span style="width:${x.n / max * 100}%"></span></div><div class="m">${x.n} 次 · 赢单 ${money(x.won)}</div></div>`).join('')}</div>`;
+function renderVisits(list) {
+  const el = $('#chartVisits');
+  if (!list.length) { el.innerHTML = '<div class="nodata">暂无数据</div>'; return; }
+  const bins = [['1 次', v => v <= 1], ['2 次', v => v === 2], ['3 次', v => v === 3], ['4-5 次', v => v >= 4 && v <= 5], ['6 次以上', v => v >= 6]];
+  const rows = bins.map(([name, f]) => ({ name, n: list.filter(r => f(num(r.visits))).length }));
+  const max = Math.max(...rows.map(x => x.n), 1);
+  el.innerHTML = `<div class="rank">${rows.map(x => `<div class="rank-row" style="cursor:default" ${tooltip(`${x.name}\n${x.n} 位客户`)}><div class="n">${x.name}</div><div class="t"><span style="width:${x.n / max * 100}%"></span></div><div class="m">${x.n} 位 · ${Math.round(x.n / list.length * 100)}%</div></div>`).join('')}</div>`;
 }
 
 function renderFollowups(list) {
   const el = $('#followups');
-  const items = latestPerCustomer(list).filter(r => !CLOSED.includes(r.stage) && r.nextDate).sort((a, b) => a.nextDate.localeCompare(b.nextDate)).slice(0, 24);
-  if (!items.length) { el.innerHTML = '<div class="nodata" style="grid-column:1/-1;height:80px">暂无待跟进客户</div>'; return; }
+  const items = list.filter(r => !CLOSED.includes(r.stage)).sort((a, b) => a.lastVisit.localeCompare(b.lastVisit)).slice(0, 24);
+  if (!items.length) { el.innerHTML = '<div class="nodata" style="grid-column:1/-1;height:80px">暂无跟进中的客户</div>'; return; }
   el.innerHTML = items.map(r => {
-    const d = diffDays(r.nextDate, today());
-    const [txt, c] = d < 0 ? [`逾期 ${-d} 天`, '#ef4444'] : d === 0 ? ['今天', '#f59e0b'] : d <= 3 ? [`${d} 天后`, '#f59e0b'] : [`${d} 天后`, '#4f6df5'];
-    return `<div class="fu" style="--c:${c}" data-edit="${r.id}"><div class="a"><span>${esc(r.company)}</span><span class="tag">${txt}</span></div><div class="b">${r.nextDate} · ${esc(r.owner)} · ${r.stage} · ${money(num(r.amount))}</div></div>`;
+    const d = diffDays(today(), r.lastVisit);
+    const c = d >= 30 ? '#ef4444' : d >= STALE_DAYS ? '#f59e0b' : '#4f6df5';
+    const txt = d <= 0 ? '今天拜访过' : `${d} 天前`;
+    return `<div class="fu" style="--c:${c}" data-edit="${r.id}"><div class="a"><span>${esc(r.company)}</span><span class="tag">${txt}</span></div><div class="b">最新 ${r.lastVisit} · 共 ${num(r.visits)} 次 · ${r.stage} · ${money(num(r.amount))}</div><button class="mini" data-visit="${r.id}">＋拜访</button></div>`;
   }).join('');
 }
 
 function renderTable(list) {
   const k = sort.k;
+  const numeric = ['amount', 'visits'].includes(k);
+  const val = (r) => (k === 'source' ? sourceLabel(r) : numeric ? num(r[k]) : (r[k] || ''));
   const rows = [...list].sort((a, b) => {
-    const x = k === 'amount' ? num(a[k]) : (a[k] || ''), y = k === 'amount' ? num(b[k]) : (b[k] || '');
-    return (x > y ? 1 : x < y ? -1 : 0) * sort.dir || b.date.localeCompare(a.date);
+    const x = val(a), y = val(b);
+    return (x > y ? 1 : x < y ? -1 : 0) * sort.dir || b.lastVisit.localeCompare(a.lastVisit);
   });
-  $('#rowCount').textContent = `共 ${rows.length} 条`;
+  $('#rowCount').textContent = `共 ${rows.length} 位`;
   $('#empty').hidden = rows.length > 0;
   $('#table tbody').innerHTML = rows.map(r => {
-    const over = r.nextDate && !CLOSED.includes(r.stage) && r.nextDate < today();
-    return `<tr data-edit="${r.id}"><td>${r.date}</td><td><b>${esc(r.company)}</b></td><td>${esc(r.contact)}</td><td>${esc(r.industry)}</td><td>${esc(r.type)}</td>
+    const stale = !CLOSED.includes(r.stage) && diffDays(today(), r.lastVisit) >= STALE_DAYS;
+    return `<tr data-edit="${r.id}"><td><b>${esc(r.company)}</b></td><td>${esc(r.contact)}</td><td>${esc(r.industry)}</td><td>${esc(sourceLabel(r)) || '-'}</td>
     <td><span class="pill" style="--c:${STAGE_COLOR[r.stage] || '#888'}">${esc(r.stage)}</span></td><td class="r">${num(r.amount)}</td>
-    <td class="${over ? 'overdue' : ''}">${r.nextDate || '-'}${over ? ' (逾期)' : ''}</td><td>${esc(r.owner)}</td><td class="notes" title="${esc(r.notes)}">${esc(r.notes)}</td></tr>`;
+    <td>${r.firstVisit}</td><td class="${stale ? 'overdue' : ''}">${r.lastVisit}</td><td class="r"><b>${num(r.visits)}</b></td>
+    <td class="notes" title="${esc(r.notes)}">${esc(r.notes)}</td><td><button class="mini" data-visit="${r.id}" title="最新拜访改为今天，次数 +1">＋拜访</button></td></tr>`;
   }).join('');
   document.querySelectorAll('#table th[data-k]').forEach(th => {
     th.querySelector('.arr')?.remove();
@@ -323,42 +344,79 @@ function renderTable(list) {
   });
 }
 
-function fillSelect(sel, values, all) {
-  const cur = sel.value;
-  sel.innerHTML = `<option value="">${all}</option>` + values.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('');
-  sel.value = values.includes(cur) ? cur : '';
+function fillOptions(sel, values, all) {
+  sel.innerHTML = `<option value="">${all}</option>` + values.map(v => `<option>${esc(v)}</option>`).join('');
 }
 function syncOptions() {
-  fillSelect($('#fOwner'), [...new Set(records.map(r => r.owner).filter(Boolean))].sort(), '全部销售');
-  $('#fOwner').value = filters.owner;
   $('#fStage').value = filters.stage;
-  $('#fType').value = filters.type;
+  $('#fSource').value = filters.source;
   const dl = (id, vals) => $(id).innerHTML = [...new Set(vals.filter(Boolean))].map(v => `<option value="${esc(v)}">`).join('');
-  dl('#ownerList', records.map(r => r.owner));
   dl('#companyList', records.map(r => r.company));
   dl('#industryList', records.map(r => r.industry));
 }
 
-function toast(msg) {
-  const t = $('#toast'); t.textContent = msg; t.hidden = false;
-  clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, 2200);
+let toastTimer;
+function toast(msg, undo) {
+  const t = $('#toast');
+  $('#toastMsg').textContent = msg;
+  const u = $('#toastUndo');
+  u.hidden = !undo;
+  u.onclick = () => { undo(); t.hidden = true; };
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.hidden = true, undo ? 5000 : 2200);
+}
+
+function recordVisit(id) {
+  const r = records.find(x => x.id === id);
+  if (!r) return;
+  const before = { ...r };
+  r.lastVisit = today() < r.firstVisit ? r.firstVisit : today();
+  r.visits = num(r.visits) + 1;
+  r.updatedAt = Date.now();
+  save(); render();
+  toast(`已记录「${r.company}」第 ${r.visits} 次拜访`, () => {
+    records = records.map(x => (x.id === id ? { ...before, updatedAt: Date.now() } : x));
+    save(); render();
+  });
+}
+
+function syncSourceNote() {
+  const f = $('#form').elements;
+  $('#sourceNoteWrap').hidden = f.source.value !== '其他';
+}
+
+function recalcVisits() {
+  const f = $('#form').elements;
+  if (f.firstVisit.value) f.lastVisit.min = f.firstVisit.value;
+  if (formCtx.isNew && !formCtx.lastTouched) f.lastVisit.value = f.firstVisit.value;
+  if (f.lastVisit.value && f.firstVisit.value && f.lastVisit.value < f.firstVisit.value) f.lastVisit.value = f.firstVisit.value;
+  if (formCtx.visitsManual) return;
+  if (formCtx.isNew) f.visits.value = f.lastVisit.value > f.firstVisit.value ? 2 : 1;
+  else f.visits.value = f.lastVisit.value !== formCtx.origLast ? formCtx.origVisits + 1 : formCtx.origVisits;
 }
 
 function openDialog(id) {
   editingId = id || null;
-  const f = $('#form');
-  const r = id ? records.find(x => x.id === id) : { date: today(), owner: filters.owner || '', type: TYPES[0], stage: STAGES[0], amount: 0 };
-  $('#dlgTitle').textContent = id ? '编辑拜访记录' : '新增拜访记录';
+  const f = $('#form').elements;
+  const t = today();
+  const r = id ? records.find(x => x.id === id) : { firstVisit: t, lastVisit: t, visits: 1, source: SOURCES[0], stage: STAGES[0], amount: 0 };
+  $('#dlgTitle').textContent = id ? '编辑客户' : '新增客户';
   $('#btnDelete').hidden = !id;
-  ['date', 'owner', 'company', 'contact', 'industry', 'type', 'stage', 'amount', 'nextDate', 'notes'].forEach(k => f.elements[k].value = r[k] ?? '');
+  ['company', 'contact', 'industry', 'source', 'sourceNote', 'stage', 'amount', 'firstVisit', 'lastVisit', 'visits', 'notes'].forEach(k => f[k].value = r[k] ?? '');
+  formCtx = { isNew: !id, origLast: r.lastVisit, origVisits: num(r.visits) || 1, visitsManual: false, lastTouched: !!id };
+  f.lastVisit.min = f.firstVisit.value;
+  syncSourceNote();
+  $('#visitTip').textContent = id ? '修改「最新拜访时间」会自动把拜访次数 +1，也可手动校正次数。' : '新增时拜访次数默认为 1；若最新拜访晚于初次拜访则默认为 2，可手动校正。';
   $('#dlg').showModal();
 }
 
 function csvEscape(v) { v = String(v ?? ''); return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; }
-const CSV_COLS = [['date', '拜访日期'], ['company', '客户公司'], ['contact', '联系人'], ['industry', '行业'], ['type', '拜访方式'], ['stage', '客户阶段'], ['amount', '预计金额(万)'], ['nextDate', '下次跟进'], ['owner', '销售'], ['notes', '备注']];
+const CSV_COLS = [['company', '客户公司'], ['contact', '联系人'], ['industry', '行业'], ['source', '认识途径'], ['sourceNote', '途径说明'], ['stage', '客户阶段'], ['amount', '预计金额(万)'], ['firstVisit', '初次拜访'], ['lastVisit', '最新拜访'], ['visits', '拜访次数'], ['notes', '备注']];
+const LEGACY_COLS = { '拜访日期': 'date', '拜访方式': 'type', '下次跟进': 'nextDate', '销售': 'owner' };
 
-const sortedForExport = list => [...list].sort((a, b) => b.date.localeCompare(a.date) || a.company.localeCompare(b.company));
-const cell = (r, k) => (k === 'amount' ? num(r[k]) : r[k] ?? '');
+const sortedForExport = list => [...list].sort((a, b) => b.lastVisit.localeCompare(a.lastVisit) || a.company.localeCompare(b.company));
+const cell = (r, k) => (k === 'amount' || k === 'visits' ? num(r[k]) : r[k] ?? '');
 
 function download(blob, name) {
   const a = document.createElement('a');
@@ -417,7 +475,7 @@ function zipStore(files) {
 
 function exportXlsx(list) {
   const colLetter = i => String.fromCharCode(65 + i);
-  const widths = [12, 16, 10, 10, 11, 10, 14, 12, 8, 40];
+  const widths = [16, 10, 10, 18, 16, 10, 14, 12, 12, 10, 40];
   const xmlEsc = v => String(v).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
   const str = (ref, v, st) => `<c r="${ref}" t="inlineStr"${st ? ` s="${st}"` : ''}><is><t xml:space="preserve">${xmlEsc(v)}</t></is></c>`;
   let rows = `<row r="1">${CSV_COLS.map(([, n], i) => str(colLetter(i) + 1, n, 1)).join('')}</row>`;
@@ -425,7 +483,7 @@ function exportXlsx(list) {
     const rn = ri + 2;
     rows += `<row r="${rn}">${CSV_COLS.map(([k], i) => {
       const ref = colLetter(i) + rn, v = cell(r, k);
-      return k === 'amount' ? `<c r="${ref}"><v>${v}</v></c>` : str(ref, v);
+      return k === 'amount' || k === 'visits' ? `<c r="${ref}"><v>${v}</v></c>` : str(ref, v);
     }).join('')}</row>`;
   });
   const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${rows}</sheetData><autoFilter ref="A1:${colLetter(CSV_COLS.length - 1)}${list.length + 1}"/></worksheet>`;
@@ -441,8 +499,8 @@ function exportXlsx(list) {
 }
 
 function openExport() {
-  $('#cntFiltered').textContent = `（${records.filter(r => matches(r)).length} 条）`;
-  $('#cntAll').textContent = `（${records.length} 条）`;
+  $('#cntFiltered').textContent = `（${records.filter(r => matches(r)).length} 位）`;
+  $('#cntAll').textContent = `（${records.length} 位）`;
   $('#dlgExport').showModal();
 }
 
@@ -453,9 +511,9 @@ async function doExport(e) {
   const fmt = f.fmt.value;
   if (fmt === 'xlsx') exportXlsx(list);
   else if (fmt === 'csv') exportCsv(list);
-  else if (fmt === 'json') exportJson(list);
-  else { await copyTable(list); toast(`已复制 ${list.length} 条记录，可直接粘贴`); return; }
-  toast(`已导出 ${list.length} 条记录`);
+  else if (fmt === 'json') exportJson(list.map(({ sample, ...r }) => r));
+  else { await copyTable(list); toast(`已复制 ${list.length} 位客户，可直接粘贴`); return; }
+  toast(`已导出 ${list.length} 位客户`);
 }
 
 function parseCsv(text) {
@@ -473,6 +531,25 @@ function parseCsv(text) {
   return rows.filter(r => r.some(x => x.trim()));
 }
 
+function normalizeImported(items) {
+  const legacy = items.filter(r => r.date && !r.firstVisit && !r.lastVisit);
+  const current = items.filter(r => !(r.date && !r.firstVisit && !r.lastVisit));
+  const out = aggregateLegacy(legacy);
+  current.forEach(r => {
+    if (!r.company || !(r.firstVisit || r.lastVisit)) return;
+    let first = r.firstVisit || r.lastVisit, last = r.lastVisit || r.firstVisit;
+    if (last < first) [first, last] = [last, first];
+    let source = r.source || '', note = r.sourceNote || '';
+    if (source && !SOURCES.includes(source)) { note = note || source; source = '其他'; }
+    out.push({
+      id: uid(), updatedAt: Date.now(), company: r.company, contact: r.contact || '', industry: r.industry || '',
+      source, sourceNote: source === '其他' ? note : '', stage: STAGES.includes(r.stage) ? r.stage : STAGES[0],
+      amount: num(r.amount), firstVisit: first, lastVisit: last, visits: Math.max(1, Math.floor(num(r.visits)) || 1), notes: r.notes || ''
+    });
+  });
+  return out;
+}
+
 function importFile(file) {
   const rd = new FileReader();
   rd.onload = () => {
@@ -481,16 +558,12 @@ function importFile(file) {
       if (file.name.endsWith('.json')) items = JSON.parse(rd.result);
       else {
         const [head, ...body] = parseCsv(rd.result);
-        const map = Object.fromEntries(CSV_COLS.map(([k, n]) => [n, k]));
-        items = body.map(cols => Object.fromEntries(head.map((h, i) => [map[h.trim()] || h.trim(), cols[i]])));
+        const map = { ...LEGACY_COLS, ...Object.fromEntries(CSV_COLS.map(([k, n]) => [n, k])) };
+        items = body.map(cols => Object.fromEntries(head.map((h, i) => [map[h.trim()] || h.trim(), (cols[i] ?? '').trim()])));
       }
-      const valid = items.filter(r => r.date && r.company).map(r => ({
-        id: uid(), updatedAt: Date.now(), date: r.date, company: r.company, contact: r.contact || '', industry: r.industry || '',
-        type: TYPES.includes(r.type) ? r.type : r.type || TYPES[0], stage: r.stage || STAGES[0], amount: num(r.amount),
-        nextDate: r.nextDate || '', owner: r.owner || '未指定', notes: r.notes || ''
-      }));
+      const valid = normalizeImported(items);
       records = records.concat(valid); save(); render();
-      toast(`已导入 ${valid.length} 条记录`);
+      toast(`已导入 ${valid.length} 位客户`);
     } catch (e) { toast('导入失败：文件格式不正确'); }
   };
   rd.readAsText(file);
@@ -502,10 +575,11 @@ function setFilter(k, v) {
 }
 
 function init() {
-  $('#fStage').innerHTML = '<option value="">全部阶段</option>' + STAGES.map(s => `<option>${s}</option>`).join('');
-  $('#fType').innerHTML = '<option value="">全部拜访方式</option>' + TYPES.map(s => `<option>${s}</option>`).join('');
-  $('#form').elements.type.innerHTML = TYPES.map(s => `<option>${s}</option>`).join('');
-  $('#form').elements.stage.innerHTML = STAGES.map(s => `<option>${s}</option>`).join('');
+  fillOptions($('#fStage'), STAGES, '全部阶段');
+  fillOptions($('#fSource'), [...SOURCES, '未填写'], '全部认识途径');
+  const form = $('#form');
+  form.elements.source.innerHTML = '<option value="">未选择</option>' + SOURCES.map(s => `<option>${s}</option>`).join('');
+  form.elements.stage.innerHTML = STAGES.map(s => `<option>${s}</option>`).join('');
 
   const seg = (id, cb) => $(id).addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
@@ -516,18 +590,19 @@ function init() {
   seg('#metricSeg', v => metric = v);
   seg('#granSeg', v => gran = v);
 
-  $('#fOwner').onchange = e => { filters.owner = e.target.value; render(); };
   $('#fStage').onchange = e => { filters.stage = e.target.value; render(); };
-  $('#fType').onchange = e => { filters.type = e.target.value; render(); };
+  $('#fSource').onchange = e => { filters.source = e.target.value; render(); };
   $('#fQuery').oninput = e => { filters.q = e.target.value.trim(); render(); };
   $('#btnReset').onclick = () => {
-    Object.assign(filters, { owner: '', stage: '', type: '', q: '', range: '30' });
+    Object.assign(filters, { stage: '', source: '', q: '', range: '30' });
     $('#fQuery').value = '';
     $('#rangeSeg').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === '30'));
     render();
   };
 
   document.addEventListener('click', e => {
+    const v = e.target.closest('[data-visit]');
+    if (v) { e.stopPropagation(); return recordVisit(v.dataset.visit); }
     const f = e.target.closest('[data-filter]');
     if (f) return setFilter(f.dataset.filter, f.dataset.val);
     const ed = e.target.closest('[data-edit]');
@@ -551,28 +626,36 @@ function init() {
     tip.style.left = x + 'px'; tip.style.top = (e.clientY + 16) + 'px';
   });
 
+  form.elements.source.onchange = syncSourceNote;
+  form.elements.firstVisit.onchange = recalcVisits;
+  form.elements.lastVisit.onchange = () => { formCtx.lastTouched = true; recalcVisits(); };
+  form.elements.visits.oninput = () => { formCtx.visitsManual = true; };
+
   $('#btnAdd').onclick = () => openDialog();
   $('#btnCancel').onclick = () => $('#dlg').close();
   $('#btnDelete').onclick = () => {
-    if (!confirm('确定删除这条拜访记录吗？')) return;
+    if (!confirm('确定删除这位客户的记录吗？')) return;
     tombstone(editingId); records = records.filter(r => r.id !== editingId); save(); $('#dlg').close(); render(); toast('已删除');
   };
-  $('#form').addEventListener('submit', e => {
+  form.addEventListener('submit', e => {
     const f = e.target.elements;
     const rec = { id: editingId || uid(), updatedAt: Date.now() };
-    ['date', 'owner', 'company', 'contact', 'industry', 'type', 'stage', 'nextDate', 'notes'].forEach(k => rec[k] = f[k].value.trim());
+    ['company', 'contact', 'industry', 'source', 'stage', 'firstVisit', 'lastVisit', 'notes'].forEach(k => rec[k] = f[k].value.trim());
+    rec.sourceNote = rec.source === '其他' ? f.sourceNote.value.trim() : '';
     rec.amount = num(f.amount.value);
+    rec.visits = Math.max(1, Math.floor(num(f.visits.value)) || 1);
+    if (rec.lastVisit < rec.firstVisit) rec.lastVisit = rec.firstVisit;
     if (editingId) records = records.map(r => r.id === editingId ? rec : r); else records.push(rec);
     save(); render(); toast(editingId ? '已更新' : '已添加');
   });
 
   $('#btnSample').onclick = () => {
-    if (records.length && !confirm('将追加示例数据到现有记录，继续吗？') ) return;
+    if (records.length && !confirm('将追加示例数据到现有记录，继续吗？')) return;
     if (syncCfg && !confirm('同步已开启，示例数据也会同步到其他设备，确定吗？')) return;
     records = records.concat(sampleData()); save(); render(); toast('已载入示例数据');
   };
   $('#btnClear').onclick = () => {
-    if (!records.length || !confirm('将清空全部拜访记录，此操作不可恢复，确定吗？')) return;
+    if (!records.length || !confirm('将清空全部客户记录，此操作不可恢复，确定吗？')) return;
     records.forEach(r => tombstone(r.id)); records = []; save(); render(); toast('已清空');
   };
   $('#btnExport').onclick = () => records.length ? openExport() : toast('暂无数据可导出');
