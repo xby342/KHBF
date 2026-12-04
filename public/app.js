@@ -13,6 +13,8 @@ const SOURCES = ['陌生拜访', '电话/线上开发', '展会/活动', '老客
 const SOURCE_COLOR = { '陌生拜访': '#4f6df5', '电话/线上开发': '#22c1c3', '展会/活动': '#7c5cff', '老客户复购': '#f59e0b', '其他': '#ec4899', '未填写': '#b6bdd0' };
 const CLOSED = ['赢单', '流失'];
 const STALE_DAYS = 14;
+const SPACE_RE = /^[A-Za-z0-9_-]{8,64}$/;
+const MIN_KEY = 10;
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -26,6 +28,7 @@ const diffDays = (a, b) => Math.round((parse(a) - parse(b)) / 864e5);
 const num = v => (Number.isFinite(+v) ? +v : 0);
 const money = v => (v >= 1000 ? (v / 1000).toFixed(2).replace(/\.?0+$/, '') + '千万' : (Math.round(v * 10) / 10) + '万');
 const sourceLabel = r => (r.source === '其他' && r.sourceNote ? `其他：${r.sourceNote}` : r.source || '');
+const isDate = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 function loadJson(k, d) {
@@ -317,7 +320,7 @@ function renderFollowups(list) {
     const d = diffDays(today(), r.lastVisit);
     const c = d >= 30 ? '#ef4444' : d >= STALE_DAYS ? '#f59e0b' : '#4f6df5';
     const txt = d <= 0 ? '今天拜访过' : `${d} 天前`;
-    return `<div class="fu" style="--c:${c}" data-edit="${r.id}"><div class="a"><span>${esc(r.company)}</span><span class="tag">${txt}</span></div><div class="b">最新 ${r.lastVisit} · 共 ${num(r.visits)} 次 · ${r.stage} · ${money(num(r.amount))}</div><button class="mini" data-visit="${r.id}">＋拜访</button></div>`;
+    return `<div class="fu" style="--c:${c}" data-edit="${esc(r.id)}"><div class="a"><span>${esc(r.company)}</span><span class="tag">${txt}</span></div><div class="b">最新 ${esc(r.lastVisit)} · 共 ${num(r.visits)} 次 · ${esc(r.stage)} · ${money(num(r.amount))}</div><button class="mini" data-visit="${esc(r.id)}">＋拜访</button></div>`;
   }).join('');
 }
 
@@ -333,10 +336,10 @@ function renderTable(list) {
   $('#empty').hidden = rows.length > 0;
   $('#table tbody').innerHTML = rows.map(r => {
     const stale = !CLOSED.includes(r.stage) && diffDays(today(), r.lastVisit) >= STALE_DAYS;
-    return `<tr data-edit="${r.id}"><td><b>${esc(r.company)}</b></td><td>${esc(r.contact)}</td><td>${esc(r.industry)}</td><td>${esc(sourceLabel(r)) || '-'}</td>
+    return `<tr data-edit="${esc(r.id)}"><td><b>${esc(r.company)}</b></td><td>${esc(r.contact)}</td><td>${esc(r.industry)}</td><td>${esc(sourceLabel(r)) || '-'}</td>
     <td><span class="pill" style="--c:${STAGE_COLOR[r.stage] || '#888'}">${esc(r.stage)}</span></td><td class="r">${num(r.amount)}</td>
-    <td>${r.firstVisit}</td><td class="${stale ? 'overdue' : ''}">${r.lastVisit}</td><td class="r"><b>${num(r.visits)}</b></td>
-    <td class="notes" title="${esc(r.notes)}">${esc(r.notes)}</td><td><button class="mini" data-visit="${r.id}" title="最新拜访改为今天，次数 +1">＋拜访</button></td></tr>`;
+    <td>${esc(r.firstVisit)}</td><td class="${stale ? 'overdue' : ''}">${esc(r.lastVisit)}</td><td class="r"><b>${num(r.visits)}</b></td>
+    <td class="notes" title="${esc(r.notes)}">${esc(r.notes)}</td><td><button class="mini" data-visit="${esc(r.id)}" title="最新拜访改为今天，次数 +1">＋拜访</button></td></tr>`;
   }).join('');
   document.querySelectorAll('#table th[data-k]').forEach(th => {
     th.querySelector('.arr')?.remove();
@@ -536,15 +539,16 @@ function normalizeImported(items) {
   const current = items.filter(r => !(r.date && !r.firstVisit && !r.lastVisit));
   const out = aggregateLegacy(legacy);
   current.forEach(r => {
-    if (!r.company || !(r.firstVisit || r.lastVisit)) return;
-    let first = r.firstVisit || r.lastVisit, last = r.lastVisit || r.firstVisit;
+    const fv = isDate(r.firstVisit) ? r.firstVisit : '', lv = isDate(r.lastVisit) ? r.lastVisit : '';
+    if (!r.company || !(fv || lv)) return;
+    let first = fv || lv, last = lv || fv;
     if (last < first) [first, last] = [last, first];
     let source = r.source || '', note = r.sourceNote || '';
     if (source && !SOURCES.includes(source)) { note = note || source; source = '其他'; }
     out.push({
-      id: uid(), updatedAt: Date.now(), company: r.company, contact: r.contact || '', industry: r.industry || '',
-      source, sourceNote: source === '其他' ? note : '', stage: STAGES.includes(r.stage) ? r.stage : STAGES[0],
-      amount: num(r.amount), firstVisit: first, lastVisit: last, visits: Math.max(1, Math.floor(num(r.visits)) || 1), notes: r.notes || ''
+      id: uid(), updatedAt: Date.now(), company: String(r.company), contact: String(r.contact || ''), industry: String(r.industry || ''),
+      source, sourceNote: source === '其他' ? String(note) : '', stage: STAGES.includes(r.stage) ? r.stage : STAGES[0],
+      amount: num(r.amount), firstVisit: first, lastVisit: last, visits: Math.max(1, Math.floor(num(r.visits)) || 1), notes: String(r.notes || '')
     });
   });
   return out;
@@ -686,12 +690,26 @@ function setSync(status, msg = '') {
   }
 }
 
+function cleanRemote(r) {
+  if (!r || typeof r.id !== 'string' || !/^[\w-]{1,64}$/.test(r.id)) return null;
+  const updatedAt = num(r.updatedAt);
+  if (r.deleted) return { id: r.id, deleted: true, updatedAt };
+  if (!isDate(r.firstVisit) || !isDate(r.lastVisit)) return null;
+  const str = v => (typeof v === 'string' ? v : '');
+  return {
+    id: r.id, updatedAt, company: str(r.company), contact: str(r.contact), industry: str(r.industry),
+    source: SOURCES.includes(r.source) ? r.source : '', sourceNote: str(r.sourceNote),
+    stage: STAGES.includes(r.stage) ? r.stage : STAGES[0], amount: num(r.amount),
+    firstVisit: r.firstVisit, lastVisit: r.lastVisit, visits: Math.max(1, Math.floor(num(r.visits)) || 1), notes: str(r.notes)
+  };
+}
+
 function applyRemote(list) {
   const map = new Map();
   records.forEach(r => map.set(r.id, r));
   tombstones.forEach(t => map.set(t.id, t));
   let changed = false;
-  list.forEach(r => {
+  list.map(cleanRemote).filter(Boolean).forEach(r => {
     const cur = map.get(r.id);
     if (!cur || (r.updatedAt || 0) > (cur.updatedAt || 0)) { map.set(r.id, r); changed = true; }
   });
@@ -762,12 +780,23 @@ function disableSync() {
   setSync('off'); refreshSyncDialog();
 }
 
+function confirmJoin(cfg) {
+  if (syncCfg && syncCfg.space === cfg.space && syncCfg.key === cfg.key) return false;
+  const local = records.filter(r => !r.sample).length;
+  const lines = [`配对链接请求加入同步空间「${cfg.space}」。`];
+  if (syncCfg) lines.push(`这会替换当前的同步空间「${syncCfg.space}」。`);
+  if (local) lines.push(`本机的 ${local} 位客户记录将上传到该空间，空间密钥持有人都能看到。`);
+  lines.push('请确认这个链接来自你信任的人。是否加入？');
+  return confirm(lines.join('\n\n'));
+}
+
 function readJoinLink() {
   if (!location.hash.startsWith('#join=')) return null;
   try {
     const cfg = JSON.parse(decodeURIComponent(escape(atob(location.hash.slice(6)))));
     history.replaceState(null, '', location.pathname + location.search);
-    return cfg.s && cfg.k ? { space: cfg.s, key: cfg.k } : null;
+    return typeof cfg.s === 'string' && typeof cfg.k === 'string' && SPACE_RE.test(cfg.s) && cfg.k.length >= MIN_KEY && cfg.k.length <= 128
+      ? { space: cfg.s, key: cfg.k } : null;
   } catch { return null; }
 }
 
@@ -777,9 +806,15 @@ function pairLink() {
   return location.origin + location.pathname + '#join=' + payload;
 }
 
+function randomSpace() {
+  const b = crypto.getRandomValues(new Uint8Array(9));
+  return 'kh-' + [...b].map(x => x.toString(36).padStart(2, '0')).join('');
+}
+
 function refreshSyncDialog() {
   const f = $('#syncForm').elements, on = !!syncCfg;
   if (on) { f.space.value = syncCfg.space; f.key.value = syncCfg.key; }
+  else if (!f.space.value) f.space.value = randomSpace();
   $('#btnSyncOff').hidden = $('#btnSyncNow').hidden = $('#btnPair').hidden = !on;
   $('#btnSyncOn').textContent = on ? '保存并同步' : '开启同步';
   setSync(syncState.status, syncState.msg);
@@ -806,7 +841,7 @@ function initSync(joined) {
   window.addEventListener('offline', () => syncCfg && setSync('offline', '当前离线，联网后将自动同步'));
   document.addEventListener('visibilitychange', () => { if (!document.hidden) syncNow(); });
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
-  if (joined) { enableSync(joined).then(() => toast('已通过配对链接开启同步')); }
+  if (joined && confirmJoin(joined)) { enableSync(joined).then(() => toast('已通过配对链接开启同步')); }
   else if (syncCfg) { setSync('syncing'); startPolling(); syncNow(); }
   else setSync('off');
 }

@@ -177,10 +177,10 @@
 <dialog id="dlgSync" class="small">
   <form method="dialog" id="syncForm">
     <h3>多端同步</h3>
-    <p class="sync-desc">在每台设备上填写相同的「同步空间」和「密钥」，记录会自动合并同步。首次使用的空间名会自动创建，请自行设置密钥并妥善保管。</p>
+    <p class="sync-desc">在每台设备上填写相同的「同步空间」和「密钥」，记录会自动合并同步。首次使用的空间名会自动创建；新建时建议保留随机生成的空间名，避免被他人抢先占用。请自行设置密钥并妥善保管。</p>
     <div class="fields one">
-      <label>同步空间名<input name="space" placeholder="如：my-visits（3-40位字母/数字/_/-）" autocomplete="off" required pattern="[A-Za-z0-9_\-]{3,40}"></label>
-      <label>密钥<input name="key" type="password" placeholder="至少 6 位" autocomplete="off" required minlength="6"></label>
+      <label>同步空间名<input name="space" placeholder="8-64 位字母/数字/_/-" autocomplete="off" required pattern="[A-Za-z0-9_\-]{8,64}"></label>
+      <label>密钥<input name="key" type="password" placeholder="至少 10 位" autocomplete="off" required minlength="10" maxlength="128"></label>
     </div>
     <div class="sync-status" id="syncStatus"></div>
     <div class="dlg-actions wrap">
