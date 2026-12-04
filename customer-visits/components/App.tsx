@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { todayStr } from "../lib/dates";
-import { applyFilters, defaultFilters, filtersToParams, type Filters, type SortKey } from "../lib/filters";
+import { applyFilters, defaultFilters, type Filters, type SortKey } from "../lib/filters";
 import type { Visit, VisitInput } from "../lib/types";
 import Dashboard from "./Dashboard";
 import FilterBar from "./FilterBar";
@@ -158,12 +158,6 @@ export default function App() {
     return latest > today ? latest : today;
   }, [filters.to, shown]);
 
-  const exportHref = (format: "xlsx" | "csv") => {
-    const sp = filtersToParams(filters);
-    sp.set("format", format);
-    return `/api/export?${sp.toString()}`;
-  };
-
   const sortBy = (k: SortKey) =>
     setFilters((f) => (f.sortKey === k ? { ...f, sortDir: f.sortDir === "asc" ? "desc" : "asc" } : { ...f, sortKey: k, sortDir: k === "customer" || k === "followUpDate" ? "asc" : "desc" }));
 
@@ -262,7 +256,7 @@ export default function App() {
           </div>
         ) : (
           <>
-            <FilterBar visits={all} filters={filters} onChange={setFilters} shown={shown.length} exportHref={exportHref} />
+            <FilterBar visits={all} filters={filters} onChange={setFilters} shown={shown.length} />
             {tab === "dashboard" && (
               <Dashboard visits={shown} endDate={endDate} onOpen={(id) => setEditing({ id, tab: "edit" })} onMarkDone={(id) => void onMarkDone(id)} />
             )}

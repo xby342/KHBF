@@ -1,6 +1,7 @@
 import writeXlsxFile from "write-excel-file/node";
-import { applyFilters, filtersFromParams } from "../../../lib/filters";
+import { applyFilters, filtersFromParams, sortVisits } from "../../../lib/filters";
 import { EXPORT_HEADERS, exportRow, safeText, toCsv } from "../../../lib/export";
+import { inRange, rangeFor } from "../../../lib/exportRange";
 import { guard, json, listVisits } from "../../../lib/server";
 
 export const dynamic = "force-dynamic";
@@ -12,11 +13,32 @@ export async function GET(request: Request) {
   if (viewer instanceof Response) return viewer;
   const url = new URL(request.url);
   const format = url.searchParams.get("format") === "csv" ? "csv" : "xlsx";
-  const visits = applyFilters(await listVisits(), filtersFromParams(url.searchParams));
-  const stamp = new Date().toISOString().slice(0, 10);
-  const base = `客户拜访记录-${stamp}`;
+  const scope = url.searchParams.get("scope") ?? "filter";
+  const all = await listVisits();
+
+  let visits = all;
+  let nameTag = new Date().toISOString().slice(0, 10);
+  let asciiTag = nameTag;
+  let emptyMsg = "没有可导出的记录";
+  if (scope === "day" || scope === "week" || scope === "year") {
+    const range = rangeFor(scope, url.searchParams.get("value") ?? "");
+    if (!range) return json({ error: "导出范围不正确，请重新选择日期、周或年份" }, 400);
+    visits = sortVisits(
+      all.filter((v) => inRange(v.visitAt, range)),
+      "visitAt",
+      "asc",
+    );
+    nameTag = range.label;
+    asciiTag = range.from === range.to ? range.from : `${range.from}_${range.to}`;
+    emptyMsg = `${range.label}没有拜访记录`;
+  } else {
+    visits = applyFilters(all, filtersFromParams(url.searchParams));
+  }
+  if (visits.length === 0) return json({ error: emptyMsg }, 404);
+
+  const base = `客户拜访记录-${nameTag}`;
   const disposition = (ext: string) =>
-    `attachment; filename="visits-${stamp}.${ext}"; filename*=UTF-8''${encodeURIComponent(`${base}.${ext}`)}`;
+    `attachment; filename="visits-${asciiTag}.${ext}"; filename*=UTF-8''${encodeURIComponent(`${base}.${ext}`)}`;
 
   if (format === "csv") {
     return new Response(toCsv(visits), {
@@ -34,7 +56,6 @@ export async function GET(request: Request) {
       typeof cell === "number" ? { value: cell, type: Number, format: "#,##0.00" } : { value: safeText(cell), type: String },
     ),
   );
-  if (rows.length === 0) return json({ error: "没有可导出的记录" }, 404);
   const buffer = await writeXlsxFile([header, ...rows], {
     columns: WIDTHS.map((width) => ({ width })),
     stickyRowsCount: 1,

@@ -60,8 +60,26 @@ export async function guard(request: Request, write: boolean): Promise<Viewer | 
 }
 
 export async function readJson(request: Request, maxBytes = 100_000): Promise<unknown> {
-  const text = await request.text();
-  if (text.length > maxBytes) throw new Error("请求内容过大");
+  const tooLarge = () => new Error("请求内容过大");
+  const declared = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) throw tooLarge();
+  let text = "";
+  if (request.body) {
+    const reader = request.body.getReader();
+    const decoder = new TextDecoder();
+    let received = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      received += value.byteLength;
+      if (received > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw tooLarge();
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    text += decoder.decode();
+  }
   try {
     return JSON.parse(text);
   } catch {
@@ -147,8 +165,8 @@ export async function deleteVisit(id: string): Promise<boolean> {
   return rows.length > 0;
 }
 
-export async function assertCapacity(): Promise<boolean> {
-  return (await countVisits()) < MAX_VISITS;
+export async function assertCapacity(extra = 1): Promise<boolean> {
+  return (await countVisits()) + extra <= MAX_VISITS;
 }
 
 export function toInput(v: Visit): VisitInput {
@@ -184,6 +202,8 @@ export async function clearSamples(): Promise<number> {
   const rows = await sql<{ id: string }>("delete from visits where is_sample = true returning id");
   return rows.length;
 }
+
+export const SAMPLE_COUNT = 13;
 
 export async function insertSamples(viewer: Viewer, today: string): Promise<number> {
   const d = (offset: number, time: string) => `${addDays(today, offset)}T${time}`;

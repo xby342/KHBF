@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { defaultFilters, hasActiveFilters, type Filters, type FollowFilter, type SortKey } from "../lib/filters";
 import { STAGES, STAGE_COLORS, type Stage, type Visit } from "../lib/types";
+import ExportDialog from "./ExportDialog";
 import { Icon } from "./ui";
 
 const SORT_LABELS: Record<SortKey, string> = {
@@ -26,10 +27,9 @@ interface Props {
   filters: Filters;
   onChange: (f: Filters) => void;
   shown: number;
-  exportHref: (format: "xlsx" | "csv") => string;
 }
 
-export default function FilterBar({ visits, filters, onChange, shown, exportHref }: Props) {
+export default function FilterBar({ visits, filters, onChange, shown }: Props) {
   const [open, setOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const customers = useMemo(() => [...new Set(visits.map((v) => v.customer))].sort((a, b) => a.localeCompare(b, "zh-CN")), [visits]);
@@ -56,26 +56,11 @@ export default function FilterBar({ visits, filters, onChange, shown, exportHref
           <Icon name="filter" />
           <span>筛选{active ? " •" : ""}</span>
         </button>
-        <div className="menu-wrap">
-          <button className="btn ghost" onClick={() => setExportOpen(!exportOpen)} aria-expanded={exportOpen} disabled={shown === 0}>
-            <Icon name="download" />
-            <span>导出</span>
-          </button>
-          {exportOpen && (
-            <>
-              <div className="scrim" onClick={() => setExportOpen(false)} />
-              <div className="menu" role="menu">
-                <div className="menu-hint">按当前筛选导出 {shown} 条</div>
-                <a role="menuitem" href={exportHref("xlsx")} onClick={() => setExportOpen(false)}>
-                  Excel（.xlsx）
-                </a>
-                <a role="menuitem" href={exportHref("csv")} onClick={() => setExportOpen(false)}>
-                  CSV（.csv）
-                </a>
-              </div>
-            </>
-          )}
-        </div>
+        <button className="btn ghost" onClick={() => setExportOpen(true)} aria-haspopup="dialog" disabled={visits.length === 0}>
+          <Icon name="download" />
+          <span>导出</span>
+        </button>
+        {exportOpen && <ExportDialog visits={visits} filters={filters} shown={shown} onClose={() => setExportOpen(false)} />}
       </div>
 
       <div className={`filter-panel ${open ? "open" : ""}`}>
