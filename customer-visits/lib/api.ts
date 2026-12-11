@@ -1,4 +1,4 @@
-import type { Visit, VisitInput } from "./types";
+import type { Contact, ContactInput, Visit, VisitInput } from "./types";
 
 export class ApiError extends Error {
   constructor(
@@ -39,4 +39,18 @@ export const api = {
   remove: (id: string) => call<{ ok: true }>(`/api/visits/${id}`, { method: "DELETE" }),
   loadSample: () => call<{ added: number }>("/api/visits/sample", { method: "POST", body: "{}" }),
   clearSample: () => call<{ removed: number }>("/api/visits/sample", { method: "DELETE" }),
+};
+
+export const contactsApi = {
+  list: () => call<{ contacts: Contact[]; viewer: { name: string } }>("/api/contacts"),
+  create: (input: ContactInput) =>
+    call<{ contact: Contact }>("/api/contacts", { method: "POST", body: JSON.stringify(input) }).then((r) => r.contact),
+  update: (id: string, patch: Partial<ContactInput>) =>
+    call<{ contact: Contact }>(`/api/contacts/${id}`, { method: "PATCH", body: JSON.stringify(patch) }).then((r) => r.contact),
+  remove: (id: string) => call<{ ok: true }>(`/api/contacts/${id}`, { method: "DELETE" }),
+  importBatch: (contacts: ContactInput[], skipDuplicates = true) =>
+    call<{ added: number; skipped: number }>("/api/contacts/import", {
+      method: "POST",
+      body: JSON.stringify({ contacts, skipDuplicates }),
+    }),
 };

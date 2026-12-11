@@ -56,3 +56,32 @@ export const emptyInput = (now: Date = new Date()): VisitInput => {
     tags: [],
   };
 };
+
+export interface Contact {
+  id: string;
+  company: string;
+  name: string;
+  title: string;
+  department: string;
+  phone: string;
+  email: string;
+  wechat: string;
+  notes: string;
+  createdByName: string;
+  canEdit: boolean;
+  updatedAt: string;
+}
+
+export type ContactInput = Omit<Contact, "id" | "createdByName" | "canEdit" | "updatedAt">;
+
+export const emptyContactInput = (company = ""): ContactInput => ({
+  company,
+  name: "",
+  title: "",
+  department: "",
+  phone: "",
+  email: "",
+  wechat: "",
+  notes: "",
+});
+

@@ -226,6 +226,11 @@ export async function clearSamples(): Promise<number> {
   return rows.length;
 }
 
+export async function countSamples(): Promise<number> {
+  const rows = await sql<{ n: string }>("select count(*)::text as n from visits where is_sample = true");
+  return Number(rows[0]?.n ?? 0);
+}
+
 export const SAMPLE_COUNT = 13;
 
 export async function insertSamples(viewer: Viewer, today: string): Promise<number> {
