@@ -1,3 +1,4 @@
+import { isPasswordAuth } from "../../../lib/auth";
 import { warmDb } from "../../../lib/db";
 import { todayStr } from "../../../lib/dates";
 import {
@@ -23,7 +24,7 @@ export async function GET(request: Request) {
     await insertSamples(viewer, todayStr());
     visits = await listVisits(viewer.sub);
   }
-  return json({ visits, viewer: { name: viewer.name } });
+  return json({ visits, viewer: { name: viewer.name }, authMode: isPasswordAuth() ? "password" : "cursor" });
 }
 
 export async function POST(request: Request) {

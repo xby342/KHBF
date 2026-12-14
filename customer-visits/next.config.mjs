@@ -1,5 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  output: process.env.NEXT_OUTPUT_STANDALONE === "1" ? "standalone" : undefined,
+  outputFileTracingRoot: process.env.NEXT_OUTPUT_STANDALONE === "1" ? process.cwd() : undefined,
   serverExternalPackages: ["@electric-sql/pglite"],
   poweredByHeader: false,
   webpack(config) {

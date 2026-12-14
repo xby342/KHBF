@@ -57,6 +57,7 @@ export default function App() {
   const [visits, setVisits] = useState<Visit[] | null>(null);
   const [contacts, setContacts] = useState<Contact[] | null>(null);
   const [viewer, setViewer] = useState("");
+  const [authMode, setAuthMode] = useState<"password" | "cursor">("cursor");
   const [syncError, setSyncError] = useState("");
   const [syncedAt, setSyncedAt] = useState<Date | null>(null);
   const [tab, setTab] = useState<Tab>("dashboard");
@@ -90,9 +91,14 @@ export default function App() {
       if (pending.current > 0) return;
       setVisits(r.visits);
       setViewer(r.viewer.name);
+      if (r.authMode) setAuthMode(r.authMode);
       setSyncError("");
       setSyncedAt(new Date());
     } catch (e) {
+      if (e instanceof ApiError && e.status === 401 && e.message === "请先登录") {
+        window.location.replace("/login");
+        return;
+      }
       setSyncError(e instanceof Error ? e.message : "同步失败");
     }
   }, []);
@@ -107,6 +113,10 @@ export default function App() {
       setSyncError("");
       setSyncedAt(new Date());
     } catch (e) {
+      if (e instanceof ApiError && e.status === 401 && e.message === "请先登录") {
+        window.location.replace("/login");
+        return;
+      }
       setSyncError(e instanceof Error ? e.message : "通讯录同步失败");
     }
   }, []);
@@ -261,6 +271,16 @@ export default function App() {
     [mutate, loadContacts, showToast],
   );
 
+  const onLogout = async () => {
+    setMenu(false);
+    try {
+      await api.logout();
+    } catch {
+      /* ignore */
+    }
+    window.location.replace("/login");
+  };
+
   const onSample = async (kind: "load" | "clear") => {
     setMenu(false);
     if (kind === "clear" && !window.confirm("确定清除所有示例数据吗？（客户名以“示例·”开头的记录；您自己新增的记录不受影响）")) return;
@@ -364,6 +384,11 @@ export default function App() {
                   <button role="menuitem" className="danger" onClick={() => void onSample("clear")} disabled={!hasSample}>
                     清除示例数据
                   </button>
+                  {authMode === "password" && (
+                    <button role="menuitem" className="danger" onClick={() => void onLogout()}>
+                      退出登录
+                    </button>
+                  )}
                 </div>
               </>
             )}

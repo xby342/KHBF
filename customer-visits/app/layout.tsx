@@ -13,7 +13,7 @@ export const viewport: Viewport = {
 };
 
 // 在下载 JS 的同时就发起首个数据请求，避免“先下 JS、再请求数据”的串行等待。
-const EARLY_FETCH = `window.__cvFirstList=fetch("/api/visits",{cache:"no-store"}).then(function(r){return r.json().then(function(d){return{status:r.status,data:d}},function(){return{status:r.status,data:{}}})},function(){return null});`;
+const EARLY_FETCH = `if(location.pathname!=="/login"){window.__cvFirstList=fetch("/api/visits",{cache:"no-store"}).then(function(r){return r.json().then(function(d){return{status:r.status,data:d}},function(){return{status:r.status,data:{}}})},function(){return null});}`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

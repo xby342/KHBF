@@ -31,7 +31,7 @@ async function call<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  list: () => call<{ visits: Visit[]; viewer: { name: string } }>("/api/visits"),
+  list: () => call<{ visits: Visit[]; viewer: { name: string }; authMode?: "password" | "cursor" }>("/api/visits"),
   create: (input: VisitInput) =>
     call<{ visit: Visit }>("/api/visits", { method: "POST", body: JSON.stringify(input) }).then((r) => r.visit),
   update: (id: string, patch: Partial<VisitInput>) =>
@@ -39,6 +39,7 @@ export const api = {
   remove: (id: string) => call<{ ok: true }>(`/api/visits/${id}`, { method: "DELETE" }),
   loadSample: () => call<{ added: number }>("/api/visits/sample", { method: "POST", body: "{}" }),
   clearSample: () => call<{ removed: number }>("/api/visits/sample", { method: "DELETE" }),
+  logout: () => call<{ ok: true }>("/api/auth/logout", { method: "POST", body: "{}" }),
 };
 
 export const contactsApi = {

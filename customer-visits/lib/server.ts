@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { requireIdentity } from "../cursor/identity";
+import { isPasswordAuth, verifySessionRequest } from "./auth";
 import { sql } from "./db";
 import { addDays } from "./dates";
 import type { Visit, VisitInput } from "./types";
@@ -31,34 +32,48 @@ export interface Viewer {
   name: string;
 }
 
+export function checkWriteOrigin(request: Request): Response | null {
+  const site = request.headers.get("sec-fetch-site");
+  if (site !== null && site !== "same-origin" && site !== "none") {
+    return json({ error: "不允许的跨站请求" }, 403);
+  }
+  const origin = request.headers.get("origin");
+  if (site === null && origin !== null) {
+    const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
+    let originHost = "";
+    try {
+      originHost = new URL(origin).host;
+    } catch {
+      /* invalid origin */
+    }
+    if (!host || originHost !== host) return json({ error: "不允许的跨站请求" }, 403);
+  }
+  const type = request.headers.get("content-type") ?? "";
+  const hasBody = request.method === "POST" || request.method === "PATCH";
+  if (hasBody && request.headers.get("content-length") !== "0" && !type.includes("application/json")) {
+    return json({ error: "请求类型不正确" }, 415);
+  }
+  return null;
+}
+
 // 所有接口都必须先校验访客身份；写操作还要求同源，防止第三方页面借用登录态发起请求（CSRF）。
 export async function guard(request: Request, write: boolean): Promise<Viewer | Response> {
-  const identity = await requireIdentity(request);
-  if (identity instanceof Response) return identity;
-  if (write) {
-    const site = request.headers.get("sec-fetch-site");
-    if (site !== null && site !== "same-origin" && site !== "none") {
-      return json({ error: "不允许的跨站请求" }, 403);
-    }
-    const origin = request.headers.get("origin");
-    if (site === null && origin !== null) {
-      const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
-      let originHost = "";
-      try {
-        originHost = new URL(origin).host;
-      } catch {
-        /* invalid origin */
-      }
-      if (!host || originHost !== host) return json({ error: "不允许的跨站请求" }, 403);
-    }
-    const type = request.headers.get("content-type") ?? "";
-    const hasBody = request.method === "POST" || request.method === "PATCH";
-    if (hasBody && request.headers.get("content-length") !== "0" && !type.includes("application/json")) {
-      return json({ error: "请求类型不正确" }, 415);
-    }
+  let viewer: Viewer;
+  if (isPasswordAuth()) {
+    const session = verifySessionRequest(request);
+    if (!session) return json({ error: "请先登录", authMode: "password" }, 401);
+    viewer = session;
+  } else {
+    const identity = await requireIdentity(request);
+    if (identity instanceof Response) return identity;
+    const name = identity.kind === "person" ? identity.name || identity.email : identity.name;
+    viewer = { sub: identity.sub, name: name || "" };
   }
-  const name = identity.kind === "person" ? identity.name || identity.email : identity.name;
-  return { sub: identity.sub, name: name || "" };
+  if (write) {
+    const csrfErr = checkWriteOrigin(request);
+    if (csrfErr) return csrfErr;
+  }
+  return viewer;
 }
 
 export async function readJson(request: Request, maxBytes = 100_000): Promise<unknown> {
